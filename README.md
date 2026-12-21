@@ -2,6 +2,8 @@
 
 **Save Failed Deliveries on WhatsApp**
 
+> **Repository Status:** Phase 1 (Analysis) and **Phase 2 / M2 (Resilient TMS Integration Layer)** are **complete** and tested. Conversation agent (M3), eval API, and Ops Console have **not** started yet.
+
 ---
 
 ## Problem Statement
@@ -52,6 +54,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the full system design, database sche
 | [docs/discovery.md](docs/discovery.md) | ≤2-page discovery note (users, As-Is/To-Be, KPIs, scope, risks) |
 | [docs/requirements.md](docs/requirements.md) | Complete requirement matrix, pilot dataset analysis, edge cases, and test traceability matrix |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | End-to-end architecture, DB schema, state machine, TMS recovery, eval API, Ops Console |
+| [docs/tms_api.md](docs/tms_api.md) | Verified live TMS sandbox API schemas, recovery protocol, and unverified behaviors |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Branching, Conventional Commits, secret/PII checks, and engineering workflow |
 
 ---
@@ -78,10 +81,25 @@ tests/            # Pytest suite mapped to requirement IDs (Phase 2)
 
 ---
 
+## Local Setup & Testing (M2)
+
+```bash
+# 1. Copy environment template (never commit .env)
+cp .env.example .env
+
+# 2. Install package with dev dependencies (Python 3.11+)
+python -m pip install -e ".[dev]"
+
+# 3. Run unit & mocked TMS integration tests (no live sandbox required)
+python -m pytest -v
+```
+
+> **Note:** On machines with multiple Python installations, prefer `python -m pytest` so pytest uses the interpreter where dependencies are installed.
+
 ## Implementation Roadmap (Phase 2)
 
 1. **Scaffold & Database:** Core settings, PII-redacting logger, PostgreSQL schema, Alembic migrations, `/healthz`.
-2. **Validators & Resilient TMS Client:** IST date/slot rules (no Sundays), pincode validation & caching, per-key 30 req/min limiter, `Retry-After` backoff, `Idempotency-Key` + lost-response recovery, paginated poller.
+2. **Validators & Resilient TMS Client (`M2` — Done):** IST date/slot rules (no Sundays), pincode validation & TTL caching, per-key 30 req/min limiter, `Retry-After` backoff, `Idempotency-Key` + reconcile-before-retry recovery, paginated NDR retrieval.
 3. **Conversation Agent Core:** Language detection, PII masking, safety interceptors (`STOP`, abuse, no-promise, redirect), rules-first multilingual parser, state machine, brand configs, optional masked-LLM fallback & cost ledger.
 4. **Orchestrator, Outbox & Reminders:** Row-locked turn processing, confirmation-gated write-back, append-only timeline, single-reminder escalation worker.
 5. **Evaluation API & Harness:** Exact `/api/eval/*` endpoints, webhook receiver, 300-sample eval harness, live TMS sandbox verification.

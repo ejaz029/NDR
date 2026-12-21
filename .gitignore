@@ -1,0 +1,79 @@
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+*.egg
+dist/
+build/
+.eggs/
+wheels/
+*.whl
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Testing, coverage & linters
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+junit.xml
+
+# Environment variables & secrets (NEVER commit)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+secrets.json
+credentials.json
+
+# Pilot pack datasets & raw client materials (NEVER commit)
+*.jsonl
+ndr_events.jsonl
+sample_conversations.jsonl
+client_brief.md
+kickoff_transcript.md
+data/
+pilot_pack/
+eval/results/
+eval/*.json
+eval/*.csv
+
+# Local databases & artifacts
+*.db
+*.sqlite
+*.sqlite3
+*.sql.gz
+*.dump
+
+# Logs & temp files
+logs/
+*.log
+tmp/
+temp/
+*.tmp
+*.bak
+
+# IDEs & editors
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS metadata
+.DS_Store
+Thumbs.db
+Desktop.ini

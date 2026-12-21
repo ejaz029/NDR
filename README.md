@@ -1,0 +1,91 @@
+# Dellivery NDR Rescue
+
+**Save Failed Deliveries on WhatsApp** — India AI Open, Round 2 Forward Deployed Engineer (FDE) Challenge.
+
+> **Repository Status:** Phase 1 (Discovery, Requirements & Architecture Analysis) is **complete**. Phase 2 application implementation has **not** started yet.
+
+---
+
+## Problem Statement
+
+Approximately **18% of Cash-on-Delivery (COD) shipments** fail on the first delivery attempt (generating a Non-Delivery Report, or NDR). Manual follow-up from a 40-person NDR desk reaches only **~35%** of customers, often too late to prevent Return-to-Origin (RTO)—costing brands **₹150–₹200 per RTO** in two-way freight.
+
+**Goal:** Reach NDR customers quickly in their own language, resolve fixable issues (new delivery slot, corrected & serviceable address, COD→prepaid switch, or confirmed RTO), write outcomes safely back to the TMS without double-booking, and give operations full visibility with human takeover.
+
+---
+
+## Challenge Objectives
+
+| Area | Objective |
+|---|---|
+| **Discovery (`M1`)** | Concise discovery note ([docs/discovery.md](docs/discovery.md), ≤2 pages) covering users, process, metrics, scope, non-scope, and risks. |
+| **TMS Resilience (`M2`)** | Respect `30 req/min/key` rate limit, `Retry-After` on `429`, exponential backoff on intermittent `500`s, paginated polling (`50/page`) + webhooks, pincode serviceability checks, stable `Idempotency-Key` writes, and lost-response recovery. |
+| **Multilingual Agent (`M3`)** | Reason-specific conversations in **English, Hinglish, Hindi (Devanagari), and Tamil script**; collect & confirm slot / address+landmark+pincode / prepaid switch / RTO; max **1 reminder** before ops escalation; polite close on abuse; off-topic redirect. |
+| **Write-Back & Timeline (`M4`)** | Confirmed write-backs for re-attempt, address update, payment mode, RTO, and opt-out; complete per-shipment timeline. |
+| **Operations Console (`M5`)** | Live NDR list, filters, conversation + timeline view, human takeover, and KPIs (contacted, resolved, rescued %, median time to resolve, cost/rescued shipment). |
+| **Safety & Compliance (`M6`)** | Mask PII before external LLM calls & logs; never promise refunds, discounts, or free delivery; permanent `STOP` opt-out. |
+| **Good-to-Have (`G1–G4`)** | 300-sample evaluation harness, outcome accuracy reporting, cost-per-rescued-shipment ledger (target ≤ ₹10), brand-specific configurations. |
+
+### Exact Evaluation API Contracts
+
+The live evaluation harness interacts directly with two endpoints backed by the real TMS sandbox:
+
+- `POST /api/eval/conversations` — Request: `{"awb": "...", "tms_api_key": "..."}` → Response: `{"conversation_id": "...", "messages": [{"text": "..."}]}`
+- `POST /api/eval/conversations/{id}/messages` — Request: `{"text": "..."}` → Response: `{"messages": [{"text": "..."}]}`
+
+---
+
+## Architecture & Stack
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the full system design, database schema, state machine, TMS failure recovery flow, and security considerations.
+
+- **Runtime:** Python 3.11+ · FastAPI · Pydantic v2
+- **Database:** PostgreSQL · SQLAlchemy 2.x · Alembic
+- **HTTP Client:** HTTPX (per-key rate limiter, `Retry-After`, exponential backoff, `MockTransport` tests)
+- **Web UI:** Jinja2 + HTMX (Operations Console & WhatsApp-style customer chat)
+- **Testing & Quality:** Pytest · Ruff
+
+---
+
+## Documentation
+
+| Document | Purpose |
+|---|---|
+| [docs/discovery.md](docs/discovery.md) | ≤2-page discovery note (users, As-Is/To-Be, KPIs, scope, risks) |
+| [docs/requirements.md](docs/requirements.md) | Complete requirement matrix, pilot dataset analysis, edge cases, and test traceability matrix |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | End-to-end architecture, DB schema, state machine, TMS recovery, eval API, Ops Console |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Branching, Conventional Commits, secret/PII checks, and engineering workflow |
+
+---
+
+## Project Layout
+
+```text
+app/
+├── api/          # Evaluation API, webhook receiver, health endpoints
+├── agent/        # Language detection, PII masking, safety, parser, state machine, orchestrator
+├── core/         # Settings, DB session, PII-redacting logging
+├── models/       # SQLAlchemy ORM models
+├── schemas/      # Pydantic request/response contracts
+├── services/     # Validators (IST dates/slots/pincodes), write-back outbox, timeline, reminders, metrics
+├── templates/    # Jinja2 + HTMX templates (ops/ and chat/)
+├── tms/          # Rate limiter, resilient HTTPX client, paginated poller
+└── web/          # Ops console & WhatsApp-style web chat routes
+docs/             # Discovery note and requirements/traceability matrix
+eval/             # 300-sample evaluation harness (Phase 2)
+tests/            # Pytest suite mapped to requirement IDs (Phase 2)
+```
+
+> **Datasets & Secrets Policy:** Pilot datasets (`ndr_events.jsonl`, `sample_conversations.jsonl`), raw client materials, and `.env` files are intentionally excluded from Git via `.gitignore`. Place them locally when running Phase 2 tests and the evaluation harness.
+
+---
+
+## Implementation Roadmap (Phase 2)
+
+1. **Scaffold & Database:** Core settings, PII-redacting logger, PostgreSQL schema, Alembic migrations, `/healthz`.
+2. **Validators & Resilient TMS Client:** IST date/slot rules (no Sundays), pincode validation & caching, per-key 30 req/min limiter, `Retry-After` backoff, `Idempotency-Key` + lost-response recovery, paginated poller.
+3. **Conversation Agent Core:** Language detection, PII masking, safety interceptors (`STOP`, abuse, no-promise, redirect), rules-first multilingual parser, state machine, brand configs, optional masked-LLM fallback & cost ledger.
+4. **Orchestrator, Outbox & Reminders:** Row-locked turn processing, confirmation-gated write-back, append-only timeline, single-reminder escalation worker.
+5. **Evaluation API & Harness:** Exact `/api/eval/*` endpoints, webhook receiver, 300-sample eval harness, live TMS sandbox verification.
+6. **Ops Console & Customer Chat:** Jinja2 + HTMX queue, filters, conversation/timeline detail, human takeover, KPI/cost dashboard, interactive WhatsApp-style web chat.
+7. **Regression & Deployment:** Full Pytest suite, Docker/PostgreSQL verification, and final deployment readiness check.

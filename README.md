@@ -1,8 +1,6 @@
 # Dellivery NDR Rescue
 
-**Save Failed Deliveries on WhatsApp** — India AI Open, Round 2 Forward Deployed Engineer (FDE) Challenge.
-
-> **Repository Status:** Phase 1 (Discovery, Requirements & Architecture Analysis) is **complete**. Phase 2 application implementation has **not** started yet.
+**Save Failed Deliveries on WhatsApp**
 
 ---
 

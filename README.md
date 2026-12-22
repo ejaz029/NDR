@@ -2,7 +2,7 @@
 
 **Save Failed Deliveries on WhatsApp**
 
-> **Repository Status:** Phase 1 (Analysis) and **Phase 2 / M2 (Resilient TMS Integration Layer)** are **complete** and tested. Conversation agent (M3), eval API, and Ops Console have **not** started yet.
+> **Repository Status:** Phase 1 (Analysis), **M2 (Resilient TMS Integration Layer)**, and **M3 (Multilingual NDR Conversation Agent + Exact Eval API)** are **complete** and tested (**103 pytest tests passing**, **300/300 sample conversations passing**). Ops Console, human takeover UI, WhatsApp/Twilio integration, and voice calling have **not** started yet.
 
 ---
 
@@ -81,20 +81,24 @@ tests/            # Pytest suite mapped to requirement IDs (Phase 2)
 
 ---
 
-## Local Setup & Testing (M2)
+## Local Setup & Testing (M2 + M3)
 
 ```bash
 # 1. Copy environment template (never commit .env)
 cp .env.example .env
 
-# 2. Install package with dev dependencies (Python 3.11+)
-python -m pip install -e ".[dev]"
+# 2. Create a virtual environment and install dependencies (Python 3.11+)
+python -m venv .venv
+.venv/bin/pip install -e ".[dev]"   # Windows: .venv\Scripts\python.exe -m pip install -e ".[dev]"
 
-# 3. Run unit & mocked TMS integration tests (no live sandbox required)
-python -m pytest -v
+# 3. Run unit, agent flow, and exact evaluator API contract tests
+.venv/bin/python -m pytest -v
+
+# 4. Run the 300-sample conversation evaluation harness (requires local sample_conversations.jsonl)
+.venv/bin/python -m eval.run_eval
 ```
 
-> **Note:** On machines with multiple Python installations, prefer `python -m pytest` so pytest uses the interpreter where dependencies are installed.
+> **Note:** For production/PostgreSQL deployments, set `DATABASE_URL=postgresql+psycopg://...` and a valid Fernet `APP_ENCRYPTION_KEY` in `.env` so persisted tenant keys survive restarts.
 
 ## Implementation Roadmap (Phase 2)
 

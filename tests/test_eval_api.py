@@ -6,13 +6,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
-from fastapi.testclient import TestClient
-
 from app.core.config import Settings
 from app.core.crypto import KeyVault
 from app.main import create_app
 from app.tms.client import TmsClient
 from app.tms.rate_limiter import PerKeyRateLimiter
+from fastapi.testclient import TestClient
 from tests.test_agent_flows import FakeTmsServer
 
 FIXED_NOW = datetime(2026, 12, 21, 10, 0, tzinfo=UTC)
@@ -25,6 +24,7 @@ def _make_app_client(tmp_path: Path, server: FakeTmsServer) -> TestClient:
         database_url=f"sqlite:///{db_path.as_posix()}",
         app_encryption_key=KeyVault.generate_key(),
     )
+
     class _FakeClock:
         def __init__(self) -> None:
             self.now = 0.0
@@ -52,7 +52,9 @@ def _make_app_client(tmp_path: Path, server: FakeTmsServer) -> TestClient:
             now_fn=lambda: FIXED_NOW,
         )
 
-    application = create_app(settings=settings, tms_client_factory=factory, now_fn=lambda: FIXED_NOW)
+    application = create_app(
+        settings=settings, tms_client_factory=factory, now_fn=lambda: FIXED_NOW
+    )
     return TestClient(application)
 
 

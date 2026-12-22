@@ -22,7 +22,12 @@ SATURDAY_IST = datetime(2026, 12, 26, 6, 0, tzinfo=UTC)  # Sat 11:30 IST
 class FakeTmsServer:
     """In-memory stateful MockTransport matching verified TMS sandbox contracts."""
 
-    def __init__(self, *, fail_writes: bool = False, pincode_overrides: dict[str, tuple[bool, bool]] | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        fail_writes: bool = False,
+        pincode_overrides: dict[str, tuple[bool, bool]] | None = None,
+    ) -> None:
         self.fail_writes = fail_writes
         self.pincode_overrides = pincode_overrides or {}
         self.ndrs: dict[str, dict[str, Any]] = {}
@@ -78,21 +83,36 @@ class FakeTmsServer:
         if request.method == "GET" and path == "/v1/ndr":
             awb = request.url.params.get("awb")
             data = [self.ndrs[awb]] if awb in self.ndrs else []
-            return httpx.Response(200, json={"data": data, "page": 1, "per_page": 50, "total": len(data), "next_page": None})
+            return httpx.Response(
+                200,
+                json={
+                    "data": data,
+                    "page": 1,
+                    "per_page": 50,
+                    "total": len(data),
+                    "next_page": None,
+                },
+            )
         if request.method == "GET" and path.startswith("/v1/pincodes/"):
             pin = path.rsplit("/", 1)[-1]
             if pin in self.pincode_overrides:
                 v, s = self.pincode_overrides[pin]
                 return httpx.Response(200, json={"pincode": pin, "valid": v, "serviceable": s})
             if len(pin) != 6 or not pin.isdigit():
-                return httpx.Response(200, json={"pincode": pin, "valid": False, "serviceable": False})
+                return httpx.Response(
+                    200, json={"pincode": pin, "valid": False, "serviceable": False}
+                )
             if pin == "999999":
-                return httpx.Response(200, json={"pincode": pin, "valid": True, "serviceable": False})
+                return httpx.Response(
+                    200, json={"pincode": pin, "valid": True, "serviceable": False}
+                )
             return httpx.Response(200, json={"pincode": pin, "valid": True, "serviceable": True})
         if request.method == "GET" and path.startswith("/v1/shipments/"):
             awb = path.rsplit("/", 1)[-1]
             if awb not in self.shipments:
-                return httpx.Response(404, json={"error": {"code": "NOT_FOUND", "message": "not found"}})
+                return httpx.Response(
+                    404, json={"error": {"code": "NOT_FOUND", "message": "not found"}}
+                )
             return httpx.Response(200, json=self.shipments[awb])
         if request.method == "POST" and path.startswith("/v1/shipments/"):
             parts = path.strip("/").split("/")
@@ -118,7 +138,18 @@ class FakeTmsServer:
                 ship["next_attempt"] = None
             elif action == "opt-out":
                 ship["opted_out"] = True
-            resp = {k: ship[k] for k in ("awb", "status", "next_attempt", "address", "payment_mode", "payment_link", "opted_out")}
+            resp = {
+                k: ship[k]
+                for k in (
+                    "awb",
+                    "status",
+                    "next_attempt",
+                    "address",
+                    "payment_mode",
+                    "payment_link",
+                    "opted_out",
+                )
+            }
             self.idempotency_seen[idem] = resp
             return httpx.Response(200, json=resp)
         return httpx.Response(404, json={"error": {"code": "NOT_FOUND", "message": "unknown"}})
@@ -178,7 +209,9 @@ def test_reattempt_flow_requires_confirmation_before_write() -> None:
     assert "could not reach you" in opener[0]
 
     # Provide date & slot -> MUST ask for confirmation, ZERO TMS writes yet!
-    r1 = orch.handle_message(conversation_id=cid, text="Sorry I missed the call. Tomorrow morning please.")
+    r1 = orch.handle_message(
+        conversation_id=cid, text="Sorry I missed the call. Tomorrow morning please."
+    )
     assert "confirm" in r1[0].lower()
     assert server.write_requests == []
 
@@ -349,7 +382,9 @@ def test_abuse_closes_politely_with_no_write() -> None:
     orch, state, _, _ = _build_env(server)
 
     cid, _ = orch.start_conversation(awb="AWB-ABU", tms_api_key="eval-key-abu")
-    r = orch.handle_message(conversation_id=cid, text="You people are useless idiots, stop wasting my time")
+    r = orch.handle_message(
+        conversation_id=cid, text="You people are useless idiots, stop wasting my time"
+    )
     assert "sorry" in r[0].lower()
     assert server.write_requests == []
     assert state.get_conversation(cid).final_outcome == "CLOSED_POLITELY"
@@ -423,7 +458,10 @@ def test_conversation_resumes_across_restart_from_persistent_db(tmp_path: Path) 
     orch2, state2, engine2, _ = _build_env(server, db_url=db_url, fernet_key=fernet_key)
     r_done = orch2.handle_message(conversation_id=cid, text="Yes, correct")
     assert "scheduled" in r_done[0].lower()
-    assert server.shipments["AWB-RST"]["next_attempt"] == {"date": "2026-12-22", "slot": "afternoon"}
+    assert server.shipments["AWB-RST"]["next_attempt"] == {
+        "date": "2026-12-22",
+        "slot": "afternoon",
+    }
     assert state2.get_conversation(cid).final_outcome == "REATTEMPT_SCHEDULED"
     state2.session.close()
     engine2.dispose()

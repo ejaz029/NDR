@@ -199,9 +199,7 @@ def handle_address_turn(
         missing.append("6-digit pincode")
 
     if missing:
-        next_stage = (
-            "AWAITING_VALID_PINCODE" if "6-digit pincode" in missing else "AWAITING_DETAIL"
-        )
+        next_stage = "AWAITING_VALID_PINCODE" if "6-digit pincode" in missing else "AWAITING_DETAIL"
         return TurnDecision(
             reply_text=templates.ask_missing_address(language, missing_fields=missing),
             next_stage=next_stage,

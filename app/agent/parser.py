@@ -108,7 +108,9 @@ _LANDMARK_SPLIT_PATTERNS: tuple[re.Pattern[str], ...] = (
     # Prefix marker: ", landmark <name>" or ", near <name>"
     re.compile(r"(?i)[,;\s]+(?:landmark|near|opp\.?|opposite|behind|next\s+to)\s*[:\-]?\s*(.+)$"),
     # Suffix marker (Hinglish / HI / TA): ", <name> ke paas" / "<name> के पास" / "<name> அருகில்"
-    re.compile(r"(?i)[,;\s]+([^,;]+?)\s+(?:ke\s+paas|ke\s+pas|ke\s+samne|के\s*पास|के\s*सामने|அருகில்|பக்கத்தில்)\s*$"),
+    re.compile(
+        r"(?i)[,;\s]+([^,;]+?)\s+(?:ke\s+paas|ke\s+pas|ke\s+samne|के\s*पास|के\s*सामने|அருகில்|பக்கத்தில்)\s*$"
+    ),
 )
 
 # Prepaid intent

@@ -281,9 +281,7 @@ class ConversationOrchestrator:
 
         conv.reminder_count = 1
         conv.stage = "REMINDER_SENT"
-        reply = self._apply_output_policy(
-            conv, templates.single_reminder(conv.language, conv.awb)
-        )
+        reply = self._apply_output_policy(conv, templates.single_reminder(conv.language, conv.awb))
         self.state.add_message(
             conversation_id=conv.id,
             direction="outbound",
@@ -318,7 +316,7 @@ class ConversationOrchestrator:
             return self._execute_confirmed_write(conv, text, lang, pending)
 
         if verdict == "reject":
-            # Customer changed their mind; check if they supplied *different* replacement info inline.
+            # Customer changed mind; check if they supplied *different* replacement info.
             prev_action = str((conv.pending_action_json or {}).get("action_type", ""))
             conv.confirmation_status = "rejected"
             conv.pending_action_json = None
@@ -520,7 +518,9 @@ class ConversationOrchestrator:
         except TmsError as exc:
             self.state.mark_write_failed(
                 write_rec,
-                status="ambiguous" if exc.error_code and "AMBIGUOUS" in exc.error_code else "failed",
+                status="ambiguous"
+                if exc.error_code and "AMBIGUOUS" in exc.error_code
+                else "failed",
                 error_message=str(exc),
             )
             log_event(

@@ -5,7 +5,6 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 import pytest
-
 from app.agent import language, parser, pii, safety
 
 MONDAY_IST = datetime(2026, 12, 21, 10, 0, tzinfo=UTC)
@@ -37,8 +36,18 @@ def test_detect_initial_language(preferred: str | None, city: str, expected: str
         ("STOP", "hi", "hi"),
         ("STOP", "ta", "ta"),
         ("400021", "hinglish", "hinglish"),
-        ("पता गलत है। Plot 9, Lane 4, Shivaji Colony, Government school के पास, पिनकोड 80001", "en", "hi"),
-        ("முகவரி தவறு. Flat 302, Shanti Apartments, Sector 21, Reliance Fresh அருகில், பின்கோடு 600020", "en", "ta"),
+        (
+            "पता गलत है। Plot 9, Lane 4, Shivaji Colony, "
+            "Government school के पास, पिनकोड 80001",
+            "en",
+            "hi",
+        ),
+        (
+            "முகவரி தவறு. Flat 302, Shanti Apartments, Sector 21, "
+            "Reliance Fresh அருகில், பின்கோடு 600020",
+            "en",
+            "ta",
+        ),
     ],
 )
 def test_detect_turn_language_and_switching(text: str, current: str, expected: str) -> None:

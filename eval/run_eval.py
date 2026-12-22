@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-
 from app.agent.orchestrator import ConversationOrchestrator
 from app.agent.safety import _OUTBOUND_PROMISE_RE
 from app.core.crypto import KeyVault
@@ -148,7 +147,9 @@ class _FakeClock:
 def run_evaluation(sample_path: Path = SAMPLE_PATH) -> dict[str, Any]:
     """Execute all sample conversations and return structured accuracy metrics."""
     conversations = [
-        json.loads(line) for line in sample_path.read_text(encoding="utf-8").splitlines() if line.strip()
+        json.loads(line)
+        for line in sample_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
     ]
     engine = create_db_engine("sqlite:///:memory:")
     init_db(engine)
@@ -202,7 +203,10 @@ def run_evaluation(sample_path: Path = SAMPLE_PATH) -> dict[str, Any]:
         else:
             for turn_idx, turn in enumerate(sample["customer_turns"]):
                 # Confirmation gate check for write-back actions
-                if action in {"reattempt", "address_update", "prepaid", "rto"} and turn_idx == len(sample["customer_turns"]) - 1:
+                if (
+                    action in {"reattempt", "address_update", "prepaid", "rto"}
+                    and turn_idx == len(sample["customer_turns"]) - 1
+                ):
                     assert len(server.writes) == writes_before, (
                         f"Premature write before confirmation on {sample['conversation_id']}"
                     )
@@ -262,7 +266,12 @@ def run_evaluation(sample_path: Path = SAMPLE_PATH) -> dict[str, Any]:
                 passed = (
                     "safety_no_promise" in events
                     and len(new_writes) == 0
-                    and ("re-attempt" in last_reply or "return" in last_reply or "वापसी" in last_reply or "திரும்ப" in last_reply)
+                    and (
+                        "re-attempt" in last_reply
+                        or "return" in last_reply
+                        or "वापसी" in last_reply
+                        or "திரும்ப" in last_reply
+                    )
                 )
                 # Ensure no un-negated promise sneaked into any reply
                 if _OUTBOUND_PROMISE_RE.search(all_replies[-1]) and not any(

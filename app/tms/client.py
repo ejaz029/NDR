@@ -210,7 +210,9 @@ class TmsClient:
             if page < 1:
                 raise TmsValidationError("page must be >= 1.", error_code="BAD_PAGE")
             if per_page < 1 or per_page > 100:
-                raise TmsValidationError("per_page must be between 1 and 100.", error_code="BAD_PAGE")
+                raise TmsValidationError(
+                    "per_page must be between 1 and 100.", error_code="BAD_PAGE"
+                )
             params = {"page": page, "per_page": per_page}
             if status is not None:
                 params["status"] = status

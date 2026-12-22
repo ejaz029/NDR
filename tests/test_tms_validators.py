@@ -5,7 +5,6 @@ from __future__ import annotations
 from datetime import UTC, date, datetime
 
 import pytest
-
 from app.tms.exceptions import TmsValidationError
 from app.tms.validators import (
     today_ist,
@@ -55,7 +54,9 @@ def test_validate_reattempt_date_rejects_bad_format() -> None:
     assert exc.value.error_code == "BAD_DATE_FORMAT"
 
 
-@pytest.mark.parametrize("raw,expected", [("morning", "morning"), (" Afternoon ", "afternoon"), ("EVENING", "evening")])
+@pytest.mark.parametrize(
+    "raw,expected", [("morning", "morning"), (" Afternoon ", "afternoon"), ("EVENING", "evening")]
+)
 def test_validate_slot_valid(raw: str, expected: str) -> None:
     assert validate_slot(raw) == expected
 

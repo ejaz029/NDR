@@ -7,7 +7,6 @@ from typing import Any
 
 import httpx
 import pytest
-
 from app.tms.client import TmsClient
 from app.tms.exceptions import (
     TmsAmbiguousWriteError,
@@ -57,8 +56,7 @@ def _sample_shipment(
         "status": status,
         "payment_mode": payment_mode,
         "cod_amount": 499,
-        "address": address
-        or {"line1": "10, Test Street", "city": "Mumbai", "pincode": "400021"},
+        "address": address or {"line1": "10, Test Street", "city": "Mumbai", "pincode": "400021"},
         "next_attempt": next_attempt,
         "opted_out": opted_out,
         "payment_link": payment_link,
@@ -86,8 +84,7 @@ def _sample_write_resp(
         "awb": awb,
         "status": status,
         "next_attempt": next_attempt,
-        "address": address
-        or {"line1": "10, Test Street", "city": "Mumbai", "pincode": "400021"},
+        "address": address or {"line1": "10, Test Street", "city": "Mumbai", "pincode": "400021"},
         "payment_mode": payment_mode,
         "payment_link": payment_link,
         "opted_out": opted_out,

@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     app_debug: bool = False
     app_timezone: str = "Asia/Kolkata"
     log_level: str = "INFO"
+    app_encryption_key: str = ""
+    database_url: str = "sqlite:///./ndr_rescue.db"
+    reminder_delay_minutes: int = Field(default=30, ge=1)
+    max_reminders: int = Field(default=1, ge=1, le=1)
 
     tms_base_url: str = "https://d2fx6o52qv8n2b.cloudfront.net"
     tms_api_key: str = ""

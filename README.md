@@ -2,7 +2,7 @@
 
 **Save Failed Deliveries on WhatsApp**
 
-> **Repository Status:** Phase 1 (Analysis), **M2 (Resilient TMS Integration Layer)**, and **M3 (Multilingual NDR Conversation Agent + Exact Eval API)** are **complete** and tested (**103 pytest tests passing**, **300/300 sample conversations passing**). Ops Console, human takeover UI, WhatsApp/Twilio integration, and voice calling have **not** started yet.
+> **Repository Status:** Phase 1 (Analysis), **M2 (Resilient TMS Integration Layer)**, and **M3 (Multilingual NDR Conversation Agent + Exact Eval API)** are **complete**, lint-clean (**Ruff: 0 errors**), and tested (**103 pytest tests passing**, **300/300 sample conversations passing**). Ops Console, human takeover UI, WhatsApp/Twilio integration, and voice calling have **not** started yet.
 
 ---
 
@@ -81,24 +81,41 @@ tests/            # Pytest suite mapped to requirement IDs (Phase 2)
 
 ---
 
-## Local Setup & Testing (M2 + M3)
+## Prerequisites & Supported Python Versions
+
+- **Supported Python:** **3.11 – 3.14** (verified on Python **3.11.6** with clean `.venv`; `pyproject.toml` specifies `requires-python = ">=3.11"`).
+- **Database:** PostgreSQL 14+ recommended for production (`DATABASE_URL=postgresql+psycopg://...`). SQLite works out of the box for local development and automated tests (`DATABASE_URL=sqlite:///./ndr_rescue.db`).
+- **Dependency management:** `pyproject.toml` is the single source of truth (no redundant `requirements.txt`).
+
+## Local Setup, Database & Running the App
 
 ```bash
-# 1. Copy environment template (never commit .env)
+# 1. Copy environment template and configure values (never commit .env)
 cp .env.example .env
 
-# 2. Create a virtual environment and install dependencies (Python 3.11+)
+# 2. Generate a Fernet encryption key for persisted evaluator API keys
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+# Set APP_ENCRYPTION_KEY=<generated-key> in .env (mandatory in production)
+
+# 3. Create an isolated virtual environment and install dependencies
 python -m venv .venv
 .venv/bin/pip install -e ".[dev]"   # Windows: .venv\Scripts\python.exe -m pip install -e ".[dev]"
 
-# 3. Run unit, agent flow, and exact evaluator API contract tests
+# 4. Run the FastAPI server (creates tables automatically via init_db on startup)
+.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
+
+# 5. Run unit, agent flow, and evaluator API contract tests
 .venv/bin/python -m pytest -v
 
-# 4. Run the 300-sample conversation evaluation harness (requires local sample_conversations.jsonl)
+# 6. Run Ruff lint check across app, tests, and eval
+.venv/bin/ruff check app tests eval
+
+# 7. Run the 300-sample conversation evaluation harness (requires local sample_conversations.jsonl)
 .venv/bin/python -m eval.run_eval
 ```
 
-> **Note:** For production/PostgreSQL deployments, set `DATABASE_URL=postgresql+psycopg://...` and a valid Fernet `APP_ENCRYPTION_KEY` in `.env` so persisted tenant keys survive restarts.
+> **Database Note:** Tables are currently initialized via SQLAlchemy `Base.metadata.create_all()` on app startup. Production Alembic migrations are planned for the next phase alongside PostgreSQL deployment.
+> **Health Check:** `GET /healthz` verifies database connectivity and returns `{"status": "ok"}`.
 
 ## Implementation Roadmap (Phase 2)
 

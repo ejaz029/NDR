@@ -6,7 +6,7 @@ import logging
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import desc, select
+from sqlalchemy import desc, func, select
 from sqlalchemy.orm import Session
 
 from app.core.logging import log_event, redact_value
@@ -75,6 +75,7 @@ class ShipmentTracker:
         ndr_reason: str | None = None,
         contact_status: str | None = None,
         awb: str | None = None,
+        search: str | None = None,
         tenant_id: str | None = None,
         limit: int = 100,
         offset: int = 0,
@@ -93,8 +94,41 @@ class ShipmentTracker:
             stmt = stmt.where(Shipment.contact_status == contact_status.strip().lower())
         if awb:
             stmt = stmt.where(Shipment.awb == awb.strip())
+        if search:
+            term = f"%{search.strip()}%"
+            stmt = stmt.where(Shipment.awb.ilike(term))
         stmt = stmt.order_by(desc(Shipment.updated_at)).offset(offset).limit(limit)
         return list(self.session.execute(stmt).scalars().all())
+
+    def count_shipments(
+        self,
+        *,
+        ndr_status: str | None = None,
+        final_outcome: str | None = None,
+        ndr_reason: str | None = None,
+        contact_status: str | None = None,
+        awb: str | None = None,
+        search: str | None = None,
+        tenant_id: str | None = None,
+    ) -> int:
+        """Return total matching tracked shipments for real pagination."""
+        stmt = select(func.count(Shipment.id))
+        if tenant_id:
+            stmt = stmt.where(Shipment.tenant_id == tenant_id)
+        if ndr_status:
+            stmt = stmt.where(Shipment.ndr_status == ndr_status.strip().lower())
+        if final_outcome:
+            stmt = stmt.where(Shipment.final_outcome == final_outcome.strip().upper())
+        if ndr_reason:
+            stmt = stmt.where(Shipment.ndr_reason == ndr_reason.strip().upper())
+        if contact_status:
+            stmt = stmt.where(Shipment.contact_status == contact_status.strip().lower())
+        if awb:
+            stmt = stmt.where(Shipment.awb == awb.strip())
+        if search:
+            term = f"%{search.strip()}%"
+            stmt = stmt.where(Shipment.awb.ilike(term))
+        return int(self.session.execute(stmt).scalar() or 0)
 
     def get_timeline(self, shipment_id: str) -> list[ShipmentTimelineEvent]:
         """Return ordered append-only timeline events for a shipment."""

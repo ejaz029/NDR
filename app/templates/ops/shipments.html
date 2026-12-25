@@ -1,0 +1,71 @@
+{% extends "ops/base.html" %}
+
+{% block title %}Shipments — Dellivery Ops Console{% endblock %}
+{% block heading %}Shipments{% endblock %}
+{% block subheading %}Search, filter, inspect timelines, and manage operator handoffs{% endblock %}
+
+{% block header_actions %}
+<button
+  type="button"
+  class="btn btn-sm"
+  hx-get="/ops/partials/shipments?search={{ search }}&reason={{ reason }}&status={{ status }}&outcome={{ outcome }}&page={{ page }}&per_page={{ per_page }}"
+  hx-target="#shipments-table-wrap"
+  hx-swap="outerHTML"
+  onclick="if (!window.htmx) location.reload();"
+>
+  &#8635; Refresh
+</button>
+{% endblock %}
+
+{% block content %}
+<section class="card">
+  <form
+    method="get"
+    action="/ops/shipments"
+    class="filter-bar"
+    hx-get="/ops/partials/shipments"
+    hx-target="#shipments-table-wrap"
+    hx-swap="outerHTML"
+    hx-push-url="false"
+  >
+    <div class="field" style="min-width: 200px;">
+      <label for="search">Search AWB</label>
+      <input id="search" name="search" type="text" value="{{ search }}" placeholder="e.g. DLV100..." />
+    </div>
+
+    <div class="field">
+      <label for="reason">NDR Reason</label>
+      <select id="reason" name="reason">
+        <option value="">All reasons</option>
+        {% for r in ndr_reasons %}
+        <option value="{{ r }}" {% if reason == r %}selected{% endif %}>{{ r }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="field">
+      <label for="status">Status</label>
+      <select id="status" name="status">
+        <option value="">All statuses</option>
+        <option value="open" {% if status == 'open' %}selected{% endif %}>open</option>
+        <option value="closed" {% if status == 'closed' %}selected{% endif %}>closed</option>
+      </select>
+    </div>
+
+    <div class="field">
+      <label for="outcome">Outcome</label>
+      <select id="outcome" name="outcome">
+        <option value="">All outcomes</option>
+        {% for o in outcomes %}
+        <option value="{{ o }}" {% if outcome == o %}selected{% endif %}>{{ o }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <button type="submit" class="btn btn-primary">Apply Filters</button>
+    <a href="/ops/shipments" class="btn">Clear</a>
+  </form>
+
+  {% include "ops/partials/shipments_table.html" %}
+</section>
+{% endblock %}

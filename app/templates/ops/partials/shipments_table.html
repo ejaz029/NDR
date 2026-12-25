@@ -1,0 +1,73 @@
+<div id="shipments-table-wrap">
+  {% if shipments %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>AWB</th>
+          <th>Brand</th>
+          <th>NDR Reason</th>
+          <th>City</th>
+          <th>Status</th>
+          <th>Contact</th>
+          <th>Final Outcome</th>
+          <th>Owner</th>
+          <th>Last Updated</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for s in shipments %}
+        {% set owner = owner_map.get(s.conversation_id, 'bot') if s.conversation_id else '—' %}
+        <tr>
+          <td>
+            <a class="mono" href="/ops/shipments/{{ s.awb }}"><strong>{{ s.awb }}</strong></a>
+          </td>
+          <td>{{ s.brand or '—' }}</td>
+          <td class="mono">{{ s.ndr_reason }}</td>
+          <td>{{ s.city or '—' }}</td>
+          <td><span class="badge {{ s.ndr_status|status_badge }}">{{ s.ndr_status }}</span></td>
+          <td><span class="badge badge-neutral">{{ s.contact_status }}</span></td>
+          <td>
+            {% if s.final_outcome %}
+              <span class="badge {{ s.final_outcome|outcome_badge }}">{{ s.final_outcome }}</span>
+            {% else %}
+              <span class="badge badge-info">IN_PROGRESS</span>
+            {% endif %}
+          </td>
+          <td>
+            {% if owner == 'human' %}
+              <span class="badge badge-warn">Human</span>
+            {% elif owner == 'bot' %}
+              <span class="badge badge-neutral">Agent</span>
+            {% else %}
+              —
+            {% endif %}
+          </td>
+          <td class="tl-time">{{ s.updated_at.strftime('%Y-%m-%d %H:%M UTC') }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="pagination">
+    <div>Showing page <strong>{{ page }}</strong> of <strong>{{ total_pages }}</strong> ({{ total }} total shipments)</div>
+    <div style="display: flex; gap: 8px;">
+      {% if prev_url %}
+        <a class="btn btn-sm" href="{{ prev_url }}">&larr; Previous</a>
+      {% else %}
+        <span class="btn btn-sm" style="opacity: 0.45; pointer-events: none;">&larr; Previous</span>
+      {% endif %}
+      {% if next_url %}
+        <a class="btn btn-sm" href="{{ next_url }}">Next &rarr;</a>
+      {% else %}
+        <span class="btn btn-sm" style="opacity: 0.45; pointer-events: none;">Next &rarr;</span>
+      {% endif %}
+    </div>
+  </div>
+  {% else %}
+  <div class="empty-state">
+    No shipments matched your current filters. Adjust your search or clear filters to view all tracked shipments.
+  </div>
+  {% endif %}
+</div>

@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.security import OpsUser, require_api_auth
 from app.models.conversation import Conversation
 from app.schemas.shipment import (
     ConversationMessageOut,
@@ -23,7 +24,11 @@ from app.services.shipment_tracker import ShipmentTracker
 from app.services.state_manager import StateManager
 from app.tms.exceptions import TmsError, TmsNotFoundError
 
-router = APIRouter(prefix="/api/shipments", tags=["shipments"])
+router = APIRouter(
+    prefix="/api/shipments",
+    tags=["shipments"],
+    dependencies=[Depends(require_api_auth)],
+)
 
 
 def _get_db(request: Request):
@@ -43,23 +48,34 @@ def list_shipments(
     reason_code: str | None = Query(default=None, description="Filter by ndr_reason"),
     contact_status: str | None = Query(default=None, description="Filter by contact_status"),
     awb: str | None = Query(default=None, description="Exact AWB lookup"),
+    search: str | None = Query(default=None, description="Case-insensitive AWB substring search"),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     session: Session = Depends(_get_db),  # noqa: B008
+    _: OpsUser = Depends(require_api_auth),  # noqa: B008
 ) -> ShipmentListOut:
     """List tracked shipments with optional status, outcome, and reason filters."""
     tracker = ShipmentTracker(session)
+    total = tracker.count_shipments(
+        ndr_status=status,
+        final_outcome=outcome,
+        ndr_reason=reason_code,
+        contact_status=contact_status,
+        awb=awb,
+        search=search,
+    )
     items = tracker.list_shipments(
         ndr_status=status,
         final_outcome=outcome,
         ndr_reason=reason_code,
         contact_status=contact_status,
         awb=awb,
+        search=search,
         limit=limit,
         offset=offset,
     )
     return ShipmentListOut(
-        total=len(items),
+        total=total,
         items=[ShipmentSummaryOut.model_validate(item) for item in items],
     )
 

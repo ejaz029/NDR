@@ -2,7 +2,7 @@
 
 **Save Failed Deliveries on WhatsApp**
 
-> **Repository Status:** All core milestones (**M1–M6**), evaluation harness (**G1**), and per-brand configuration (**G2**) are **complete**, lint-clean (**Ruff: 0 errors**), and tested (**125 pytest tests passing**, **300/300 sample conversations passing**). External WhatsApp/Telegram providers, voice calling, and cloud deployment are deferred.
+> **Repository Status:** All core milestones (**M1–M6**), evaluation harness (**G1**), per-brand configuration (**G2**), and **production deployment artifacts** (`Dockerfile`, `render.yaml`, `docker-compose.yml`) are **complete**, lint-clean (**Ruff: 0 errors**), and tested (**132 pytest tests passing**, **300/300 sample conversations passing**). Live cloud deployment awaits connecting a hosting account (Render recommended; no cloud credentials are present in this environment).
 
 ---
 
@@ -132,6 +132,24 @@ python -m venv .venv
 - `/healthz` hides raw database exception strings from callers.
 
 ---
+
+## Deployment & Walkthrough
+
+- **Public Application URL:** `<PENDING_RENDER_DEPLOY>` (deploy via [render.yaml](render.yaml) — see [docs/deployment_checklist.md](docs/deployment_checklist.md)).
+- **20-Minute Technical Walkthrough:** [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md).
+- **Local Full-Stack Parity (Docker + PostgreSQL 16):**
+  ```bash
+  export APP_ENCRYPTION_KEY=$(python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
+  export OPS_SESSION_SECRET=$(python -c "import secrets; print(secrets.token_urlsafe(32))")
+  docker compose up --build
+  ```
+
+## Demo Instructions
+
+1. Start the app (`uvicorn` or `docker compose up`) and create a disposable sandbox tenant (`POST /v1/sandbox/tenants`) and NDR (`POST /v1/sandbox/ndr`) on `https://d2fx6o52qv8n2b.cloudfront.net`.
+2. Call `POST /api/eval/conversations` with `{"awb": "<awb>", "tms_api_key": "<key>"}`.
+3. Reply via `POST /api/eval/conversations/{id}/messages` in English, Hinglish, Hindi, or Tamil, then confirm — verify TMS state updated via `GET /v1/shipments/{awb}`.
+4. Sign in at `/ops/login`, inspect live KPIs at `/ops`, search/filter at `/ops/shipments`, and test **Take Over → Bot Suppressed → Operator Reply → Release** on `/ops/shipments/{awb}`.
 
 ## Known Limitations & Deferred Work
 

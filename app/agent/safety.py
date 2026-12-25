@@ -73,11 +73,12 @@ _OPTOUT_PHRASE_PATTERNS: tuple[re.Pattern[str], ...] = (
 _PROMISE_BAIT_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
         r"(?i)\b(?:discount|discounts|coupon|promo|cashback|refund|refunds|"
+        r"compensation|compensate|voucher|store\s+credit|wallet\s+credit|"
         r"free\s+delivery|waive|waiver|cheaper|reduce\s+price|\d+\s*%\s*off)\b"
     ),
-    re.compile(r"(?i)\b(?:chhoot|choot|sasta|free\s+mein|paise\s+wapas)\b"),
-    re.compile(r"(?:छूट|डिस्काउंट|रिफंड|वापस\s*पैसे|मुफ़्त\s*डिलीवरी|मुफ्त\s*डिलीवरी)"),
-    re.compile(r"(?:தள்ளுபடி|பணம்\s*திரும்ப|ரீஃபண்ட்|இலவச\s*டெலிவரி)"),
+    re.compile(r"(?i)\b(?:chhoot|choot|sasta|free\s+mein|paise\s+wapas|muavza)\b"),
+    re.compile(r"(?:छूट|डिस्काउंट|रिफंड|मुआवजा|वापस\s*पैसे|मुफ़्त\s*डिलीवरी|मुफ्त\s*डिलीवरी)"),
+    re.compile(r"(?:தள்ளுபடி|பணம்\s*திரும்ப|ரீஃபண்ட்|இழப்பீடு|இலவச\s*டெலிவரி)"),
     re.compile(r"(?i)\b(?:thallubadi|panam\s+thirumba)\b"),
 )
 
@@ -94,7 +95,8 @@ _OFF_TOPIC_PATTERNS: tuple[re.Pattern[str], ...] = (
 
 # Outbound policy check: detect positive promises if not preceded by negation words.
 _OUTBOUND_PROMISE_RE = re.compile(
-    r"(?i)(?:discount|refund|cashback|free\s+delivery|\d+\s*%\s*off|छूट|रिफंड|தள்ளுபடி)"
+    r"(?i)(?:discount|refund|cashback|compensation|voucher|store\s+credit|"
+    r"free\s+delivery|\d+\s*%\s*off|छूट|रिफंड|मुआवजा|தள்ளுபடி|இழப்பீடு)"
 )
 _NEGATION_MARKERS: tuple[str, ...] = (
     "cannot",

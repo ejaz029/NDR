@@ -21,6 +21,11 @@ _REDACTED_KEYS = frozenset(
         "authorization",
         "token",
         "secret",
+        "password",
+        "ops_basic_auth_password",
+        "ops_session_secret",
+        "csrf_token",
+        "payment_link",
         "phone",
         "customer_phone",
         "customer_name",
@@ -28,6 +33,11 @@ _REDACTED_KEYS = frozenset(
         "line1",
         "landmark",
         "address",
+        "address_line1",
+        "address_landmark",
+        "full_address",
+        "customer_address",
+        "street",
     }
 )
 

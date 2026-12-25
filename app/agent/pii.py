@@ -20,3 +20,16 @@ def mask_pii(text: str, *, customer_name: str = "", mask_addresses: bool = False
     if mask_addresses:
         sanitized = _ADDRESS_HINT_RE.sub("[ADDRESS_REDACTED]", sanitized)
     return sanitized
+
+
+def build_safe_llm_prompt(
+    user_message: str,
+    *,
+    customer_name: str = "",
+    system_instruction: str = "",
+) -> dict[str, str]:
+    """Construct a PII-masked prompt payload safe for external LLM APIs."""
+    return {
+        "system": redact_text(system_instruction),
+        "user": mask_pii(user_message, customer_name=customer_name, mask_addresses=True),
+    }

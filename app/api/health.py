@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, HTTPException, Request
 from sqlalchemy import text
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["health"])
 
 
@@ -15,6 +18,7 @@ def healthz(request: Request) -> dict[str, str]:
     try:
         with factory() as session:
             session.execute(text("SELECT 1"))
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Database unavailable: {exc}") from exc
+    except Exception:
+        logger.exception("healthz_database_unavailable")
+        raise HTTPException(status_code=503, detail="Database unavailable.") from None
     return {"status": "ok"}

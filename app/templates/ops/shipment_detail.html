@@ -1,0 +1,210 @@
+{% extends "ops/base.html" %}
+
+{% block title %}{{ shipment.awb }} — Dellivery Ops Console{% endblock %}
+{% block heading %}Shipment <span class="mono">{{ shipment.awb }}</span>{% endblock %}
+{% block subheading %}{{ shipment.brand or 'Unknown Brand' }} &middot; {{ shipment.city or 'Unknown City' }} &middot; {{ shipment.ndr_reason }}{% endblock %}
+
+{% block header_actions %}
+<a href="/ops/shipments" class="btn btn-sm">&larr; Back to Shipments</a>
+<form method="post" action="/ops/shipments/{{ shipment.awb }}/sync" style="margin: 0;">
+  <input type="hidden" name="csrf_token" value="{{ user.csrf_token }}" />
+  <button type="submit" class="btn btn-sm">&#8635; Sync with TMS</button>
+</form>
+{% endblock %}
+
+{% block content %}
+  {% if flash %}
+    <div class="alert alert-success">{{ flash }}</div>
+  {% endif %}
+  {% if error %}
+    <div class="alert alert-error">{{ error }}</div>
+  {% endif %}
+
+  <div class="detail-grid">
+    <div style="display: flex; flex-direction: column; gap: 18px;">
+      <!-- Shipment Summary -->
+      <section class="card">
+        <div class="card-header">
+          <h2 class="card-title">Shipment Details &amp; TMS Write-Back</h2>
+          {% if shipment.final_outcome %}
+            <span class="badge {{ shipment.final_outcome|outcome_badge }}">{{ shipment.final_outcome }}</span>
+          {% else %}
+            <span class="badge badge-info">IN_PROGRESS</span>
+          {% endif %}
+        </div>
+
+        <div class="info-grid">
+          <div class="info-item">
+            <label>AWB</label>
+            <div class="val mono">{{ shipment.awb }}</div>
+          </div>
+          <div class="info-item">
+            <label>Brand / City</label>
+            <div class="val">{{ shipment.brand or '—' }} &middot; {{ shipment.city or '—' }}</div>
+          </div>
+          <div class="info-item">
+            <label>NDR Reason</label>
+            <div class="val mono">{{ shipment.ndr_reason }}</div>
+          </div>
+          <div class="info-item">
+            <label>Courier Remark</label>
+            <div class="val">{{ conversation.courier_remark if conversation else '—' }}</div>
+          </div>
+          <div class="info-item">
+            <label>NDR Status / Contact</label>
+            <div class="val">
+              <span class="badge {{ shipment.ndr_status|status_badge }}">{{ shipment.ndr_status }}</span>
+              <span class="badge badge-neutral">{{ shipment.contact_status }}</span>
+            </div>
+          </div>
+          <div class="info-item">
+            <label>TMS Status</label>
+            <div class="val mono">{{ shipment.tms_status }}</div>
+          </div>
+          <div class="info-item">
+            <label>Reattempt Schedule</label>
+            <div class="val">
+              {% if shipment.reattempt_date %}
+                {{ shipment.reattempt_date }} ({{ shipment.reattempt_slot }})
+              {% else %}
+                —
+              {% endif %}
+            </div>
+          </div>
+          <div class="info-item">
+            <label>Address Update / Pincode</label>
+            <div class="val">
+              {% if shipment.address_updated %}Updated{% else %}Not updated{% endif %}
+              {% if shipment.address_pincode %} ({{ shipment.address_pincode }}){% endif %}
+            </div>
+          </div>
+          <div class="info-item">
+            <label>Payment Mode</label>
+            <div class="val mono">{{ shipment.payment_mode }}</div>
+          </div>
+          <div class="info-item">
+            <label>RTO / Opt-Out</label>
+            <div class="val">
+              RTO: <strong>{{ shipment.rto_status }}</strong> &middot;
+              Opted out: <strong>{{ 'Yes' if shipment.opted_out else 'No' }}</strong>
+            </div>
+          </div>
+          {% if shipment.payment_link %}
+          <div class="info-item" style="grid-column: span 2;">
+            <label>Verified Prepaid Payment Link</label>
+            <div class="val mono">{{ shipment.payment_link }}</div>
+          </div>
+          {% endif %}
+          <div class="info-item">
+            <label>Last Synced</label>
+            <div class="val tl-time">
+              {% if shipment.last_synced_at %}
+                {{ shipment.last_synced_at.strftime('%Y-%m-%d %H:%M UTC') }}
+              {% else %}
+                Never synced
+              {% endif %}
+            </div>
+          </div>
+          <div class="info-item">
+            <label>Conversation ID</label>
+            <div class="val mono">{{ shipment.conversation_id or '—' }}</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Human Takeover Panel -->
+      <section class="card">
+        <div class="card-header">
+          <h2 class="card-title">Human Takeover Controls</h2>
+          {% if conversation and conversation.owner_mode == 'human' %}
+            <span class="badge badge-warn">Owned by {{ conversation.assigned_operator or 'Operator' }}</span>
+          {% else %}
+            <span class="badge badge-neutral">Automated Agent Active</span>
+          {% endif %}
+        </div>
+
+        {% if conversation and conversation.owner_mode == 'human' %}
+          <div class="takeover-banner active">
+            <strong>Human takeover is active.</strong> The automated conversation agent will NOT send replies until released.
+          </div>
+          <form method="post" action="/ops/shipments/{{ shipment.awb }}/reply" style="margin-bottom: 12px;">
+            <input type="hidden" name="csrf_token" value="{{ user.csrf_token }}" />
+            <div class="field">
+              <label for="message">Send Operator Reply</label>
+              <textarea id="message" name="message" rows="2" required maxlength="1000" placeholder="Type a polite message for the customer..."></textarea>
+            </div>
+            <div class="action-row">
+              <button type="submit" class="btn btn-success btn-sm">Send Reply</button>
+            </div>
+          </form>
+          <form method="post" action="/ops/shipments/{{ shipment.awb }}/release">
+            <input type="hidden" name="csrf_token" value="{{ user.csrf_token }}" />
+            <button type="submit" class="btn btn-sm">Release Back to Agent</button>
+          </form>
+        {% else %}
+          <div class="takeover-banner">
+            Take ownership to pause automated responses and reply directly, or flag this shipment for human review.
+          </div>
+          <div class="action-row">
+            {% if conversation %}
+            <form method="post" action="/ops/shipments/{{ shipment.awb }}/takeover" style="margin: 0;">
+              <input type="hidden" name="csrf_token" value="{{ user.csrf_token }}" />
+              <button type="submit" class="btn btn-warn btn-sm">Take Over Conversation</button>
+            </form>
+            {% endif %}
+            <form method="post" action="/ops/shipments/{{ shipment.awb }}/flag-review" style="margin: 0; display: flex; gap: 6px;">
+              <input type="hidden" name="csrf_token" value="{{ user.csrf_token }}" />
+              <input type="text" name="note" placeholder="Review note (optional)" style="width: 180px;" />
+              <button type="submit" class="btn btn-sm">Flag for Review</button>
+            </form>
+          </div>
+        {% endif %}
+      </section>
+
+      <!-- Conversation History (PII-masked) -->
+      <section class="card">
+        <div class="card-header">
+          <h2 class="card-title">Conversation History</h2>
+          <span class="badge badge-neutral">PII-masked</span>
+        </div>
+        {% if messages %}
+        <div class="chat-thread">
+          {% for m in messages %}
+          <div class="bubble {% if m.sender == 'customer' %}bubble-customer{% elif m.sender == 'human_agent' %}bubble-human{% else %}bubble-bot{% endif %}">
+            <div>{{ m.body_redacted }}</div>
+            <div class="bubble-meta">
+              {{ m.sender|replace('_', ' ')|title }} &middot; {{ m.language }} &middot; {{ m.created_at.strftime('%H:%M UTC') }}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        {% else %}
+          <div class="empty-state">No conversation messages recorded yet.</div>
+        {% endif %}
+      </section>
+    </div>
+
+    <!-- Append-Only Timeline -->
+    <section class="card">
+      <div class="card-header">
+        <h2 class="card-title">Append-Only Event Timeline</h2>
+        <span class="badge badge-info">{{ timeline|length }} events</span>
+      </div>
+      {% if timeline %}
+      <ul class="timeline">
+        {% for evt in timeline %}
+        <li>
+          <div class="tl-event">{{ evt.event_type }}</div>
+          <div class="tl-time">{{ evt.occurred_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</div>
+          {% if evt.metadata_json %}
+          <div class="tl-meta mono">{{ evt.metadata_json|tojson }}</div>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+        <div class="empty-state">No timeline events yet.</div>
+      {% endif %}
+    </section>
+  </div>
+{% endblock %}

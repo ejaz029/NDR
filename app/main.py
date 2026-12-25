@@ -9,6 +9,7 @@ from fastapi import FastAPI
 
 from app.api import eval as eval_api
 from app.api import health as health_api
+from app.api import shipments as shipments_api
 from app.core.config import Settings, get_settings
 from app.core.crypto import KeyVault
 from app.core.db import create_db_engine, create_session_factory, init_db
@@ -47,6 +48,7 @@ def create_app(
 
     application.include_router(health_api.router)
     application.include_router(eval_api.router)
+    application.include_router(shipments_api.router)
     return application
 
 

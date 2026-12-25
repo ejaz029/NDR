@@ -27,6 +27,12 @@ class Settings(BaseSettings):
     reminder_delay_minutes: int = Field(default=30, ge=1)
     max_reminders: int = Field(default=1, ge=1, le=1)
 
+    ops_basic_auth_username: str = ""
+    ops_basic_auth_password: str = ""
+    ops_session_secret: str = ""
+    ops_session_ttl_seconds: int = Field(default=28800, ge=60)
+    ops_cookie_secure: bool = False
+
     tms_base_url: str = "https://d2fx6o52qv8n2b.cloudfront.net"
     tms_api_key: str = ""
     tms_rate_limit_per_min: int = Field(default=28, ge=1, le=30)

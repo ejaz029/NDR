@@ -1,4 +1,4 @@
-"""SQLAlchemy ORM models for persistent conversation state."""
+"""SQLAlchemy ORM models for persistent conversation and shipment tracking state."""
 
 from app.models.conversation import (
     Conversation,
@@ -8,6 +8,7 @@ from app.models.conversation import (
     ProcessedWrite,
     Tenant,
 )
+from app.models.shipment import Shipment, ShipmentTimelineEvent
 
 __all__ = [
     "Conversation",
@@ -15,5 +16,7 @@ __all__ = [
     "ConversationMessage",
     "OptOutRecord",
     "ProcessedWrite",
+    "Shipment",
+    "ShipmentTimelineEvent",
     "Tenant",
 ]

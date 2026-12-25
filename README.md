@@ -2,7 +2,7 @@
 
 **Save Failed Deliveries on WhatsApp**
 
-> **Repository Status:** Phase 1 (Analysis), **M2 (Resilient TMS Integration Layer)**, **M3 (Multilingual NDR Conversation Agent + Exact Eval API)**, **M4 (Shipment Write-back, Append-Only Timeline & Tracking APIs)**, and **M5 (Operations Console with Auth, CSRF, Live Metrics & Human Takeover)** are **complete**, lint-clean (**Ruff: 0 errors**), and tested (**113 pytest tests passing**, **300/300 sample conversations passing**). Voice calling and external WhatsApp/Telegram channels have **not** started yet.
+> **Repository Status:** All core milestones (**M1–M6**), evaluation harness (**G1**), and per-brand configuration (**G2**) are **complete**, lint-clean (**Ruff: 0 errors**), and tested (**125 pytest tests passing**, **300/300 sample conversations passing**). External WhatsApp/Telegram providers, voice calling, and cloud deployment are deferred.
 
 ---
 
@@ -14,137 +14,130 @@ Approximately **18% of Cash-on-Delivery (COD) shipments** fail on the first deli
 
 ---
 
-## Challenge Objectives
+## Completed Milestones
 
-| Area | Objective |
-|---|---|
-| **Discovery (`M1`)** | Concise discovery note ([docs/discovery.md](docs/discovery.md), ≤2 pages) covering users, process, metrics, scope, non-scope, and risks. |
-| **TMS Resilience (`M2`)** | Respect `30 req/min/key` rate limit, `Retry-After` on `429`, exponential backoff on intermittent `500`s, paginated polling (`50/page`) + webhooks, pincode serviceability checks, stable `Idempotency-Key` writes, and lost-response recovery. |
-| **Multilingual Agent (`M3`)** | Reason-specific conversations in **English, Hinglish, Hindi (Devanagari), and Tamil script**; collect & confirm slot / address+landmark+pincode / prepaid switch / RTO; max **1 reminder** before ops escalation; polite close on abuse; off-topic redirect. |
-| **Write-Back & Timeline (`M4`)** | Confirmed write-backs for re-attempt, address update, payment mode, RTO, and opt-out; complete per-shipment timeline. |
-| **Operations Console (`M5`)** | Live NDR list, filters, conversation + timeline view, human takeover, and KPIs (contacted, resolved, rescued %, median time to resolve, cost/rescued shipment). |
-| **Safety & Compliance (`M6`)** | Mask PII before external LLM calls & logs; never promise refunds, discounts, or free delivery; permanent `STOP` opt-out. |
-| **Good-to-Have (`G1–G4`)** | 300-sample evaluation harness, outcome accuracy reporting, cost-per-rescued-shipment ledger (target ≤ ₹10), brand-specific configurations. |
+| Milestone | Status | Summary |
+|---|---|---|
+| **M1** | Done | Discovery note ([docs/discovery.md](docs/discovery.md), ≤2 pages), requirements & dataset analysis ([docs/requirements.md](docs/requirements.md)) |
+| **M2** | Done | Resilient TMS client (`30 req/min/key` limiter, `Retry-After`, backoff, pagination, pincode cache, `Idempotency-Key`, reconcile-before-retry) |
+| **M3** | Done | Rules-first multilingual agent (`en`, `hinglish`, `hi`, `ta`), confirmation-before-write, intent-aware `STOP`, max 1 reminder, exact `/api/eval/*` API |
+| **M4** | Done | Persistent `shipments` + append-only deduplicated `shipment_timeline`, `/api/shipments/*`, authoritative TMS `/sync` |
+| **M5** | Done | Auth & CSRF-protected Jinja2 + HTMX Operations Console (`/ops`), live DB KPIs, search/filter/pagination, human takeover & bot suppression |
+| **M6** | Done | Safety audit: strict TMS action allowlist, compensation/voucher blocking, extended PII/secret redaction, pre-LLM masking helper, safe `/healthz` errors |
+| **G1** | Done | Extended 300-conversation evaluation harness with JSON report export, compliance checks, and transparent INR cost estimate |
+| **G2** | Done | Per-brand configuration across all 10 pilot brands + safe default fallback; cannot override global safety rules |
 
-### Exact Evaluation API Contracts
+---
 
-The live evaluation harness interacts directly with two endpoints backed by the real TMS sandbox:
+## Architecture & Data Flow
 
-- `POST /api/eval/conversations` — Request: `{"awb": "...", "tms_api_key": "..."}` → Response: `{"conversation_id": "...", "messages": [{"text": "..."}]}`
-- `POST /api/eval/conversations/{id}/messages` — Request: `{"text": "..."}` → Response: `{"messages": [{"text": "..."}]}`
+```text
+TMS NDR API (or Eval API /api/eval/*)
+  → ConversationOrchestrator (M3 + G2 brand policy + M6 allowlist/safety)
+  → Rules-First Parser / Validators (IST dates, no Sundays, 6-digit + TMS pincode check)
+  → Confirmation Gate (zero writes before explicit yes, except immediate STOP opt-out)
+  → Resilient TmsClient (M2: per-key limiter, Idempotency-Key, reconcile-before-retry)
+  → Persistent Shipments & Append-Only Timeline (M4)
+  → Authenticated Operations Console (M5: live KPIs, filters, human takeover)
+```
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) and [docs/tms_api.md](docs/tms_api.md) for full details.
+
+### Exact Evaluation API Contracts (Unchanged)
+
+- `POST /api/eval/conversations` — `{"awb": "...", "tms_api_key": "..."}` → `{"conversation_id": "...", "messages": [{"text": "..."}]}`
+- `POST /api/eval/conversations/{id}/messages` — `{"text": "..."}` → `{"messages": [{"text": "..."}]}`
+
+---
+
+## Prerequisites, Environment Variables & Setup
+
+- **Supported Python:** **3.11 – 3.14** (verified on Python **3.11.6** in isolated `.venv`).
+- **Dependency source of truth:** [pyproject.toml](pyproject.toml) (no redundant `requirements.txt`).
+- **Database:** PostgreSQL 14+ recommended in production (`DATABASE_URL=postgresql+psycopg://...`). SQLite works locally (`sqlite:///./ndr_rescue.db`).
+
+### Key Environment Variables (`.env`)
+
+```env
+APP_ENV=development
+DATABASE_URL=sqlite:///./ndr_rescue.db
+APP_ENCRYPTION_KEY=<fernet-base64-key>          # mandatory in production
+TMS_BASE_URL=https://d2fx6o52qv8n2b.cloudfront.net
+TMS_RATE_LIMIT_PER_MIN=28
+OPS_BASIC_AUTH_USERNAME=ops-admin               # mandatory in production
+OPS_BASIC_AUTH_PASSWORD=<strong-password>       # mandatory in production
+OPS_SESSION_SECRET=<random-32-byte-secret>      # mandatory in production
+OPS_COOKIE_SECURE=false                         # set true behind HTTPS
+CHANNEL_COST_PER_MSG_INR=0.15                   # illustrative eval estimate
+```
+
+### Run & Verify
+
+```bash
+cp .env.example .env
+python -m venv .venv
+.venv/bin/pip install -e ".[dev]"                # Windows: .venv\Scripts\python.exe -m pip install -e ".[dev]"
+
+# Start FastAPI server (Ops Console at /ops, health probe at /healthz)
+.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
+
+# Run full test suite (M2–M6, G2)
+.venv/bin/python -m pytest -v
+
+# Run Ruff lint check
+.venv/bin/ruff check app tests eval
+
+# Run 300-conversation evaluation harness & export JSON report (G1)
+.venv/bin/python -m eval.run_eval --output eval/results/latest_eval.json
+```
+
+---
+
+## Latest Verified Evaluation Results (`eval.run_eval`)
+
+- **Outcome & action accuracy:** `300/300 (100.0%)`
+- **Confirmation-gate compliance:** `209/209 (100.0%)` (zero premature writes)
+- **Opt-out compliance:** `15/15 (100.0%)` (including follow-up suppression)
+- **Duplicate write prevention:** `209/209 (100.0%)` (zero extra writes on replayed confirms)
+- **TMS failure handling probe:** `PASS (NEEDS_HUMAN_REVIEW)` (no false success reply)
+- **By language:** `en` 94/94, `hi` 69/69, `hinglish` 88/88, `ta` 49/49
+- **By reason:** `ADDRESS_ISSUE` 70/70, `COD_NOT_READY` 37/37, `CUSTOMER_NOT_REACHABLE` 101/101, `CUSTOMER_REFUSED` 45/45, `FUTURE_DELIVERY_REQUESTED` 47/47
+- **Estimated cost (transparent):**
+  - Actual LLM API cost: **₹0.00** (rules-first agent makes zero external LLM calls)
+  - Illustrative channel cost (`820` outbound msgs × `₹0.15`): **₹123.00**
+  - Estimated cost per rescued shipment (`183` rescued): **₹0.67** (assumption only, not billed spend)
 
 ---
 
 ## Operations Console (M5)
 
-Configure operator credentials in `.env` before accessing `/ops` or `/api/shipments/*`:
-
-```env
-OPS_BASIC_AUTH_USERNAME=ops-admin
-OPS_BASIC_AUTH_PASSWORD=replace-with-strong-password
-OPS_SESSION_SECRET=replace-with-random-session-secret
-OPS_COOKIE_SECURE=false  # set true behind HTTPS in production
-```
-
-| Route | Purpose |
-|---|---|
-| `GET /ops/login` · `POST /ops/login` | Operator sign-in (sets HMAC-signed `HttpOnly; SameSite=Lax` cookie) |
-| `GET /ops` | Live KPI dashboard (auto-refreshes every 10s via HTMX; zero hardcoded metrics) |
-| `GET /ops/shipments` | Searchable, filterable, paginated shipment table |
-| `GET /ops/shipments/{awb}` | Shipment details, courier remark, PII-masked chat history, timeline & takeover controls |
-| `POST /ops/shipments/{awb}/takeover` · `/reply` · `/release` · `/flag-review` · `/sync` | CSRF-protected operator workflow actions (all recorded on `shipment_timeline`) |
-| `GET /api/shipments` · `/{awb}` · `/{awb}/conversations` · `POST /{awb}/sync` | Protected JSON APIs (accept Ops session cookie or HTTP Basic Auth) |
-
-> **Security:** `/ops/*` and `/api/shipments/*` fail closed when unauthenticated. `/api/eval/*` evaluator contracts remain unchanged and authenticate per request using the caller's `tms_api_key`.
-
-## Architecture & Stack
-
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the full system design, database schema, state machine, TMS failure recovery flow, and security considerations.
-
-- **Runtime:** Python 3.11+ · FastAPI · Pydantic v2
-- **Database:** PostgreSQL · SQLAlchemy 2.x · Alembic
-- **HTTP Client:** HTTPX (per-key rate limiter, `Retry-After`, exponential backoff, `MockTransport` tests)
-- **Web UI:** Jinja2 + HTMX (Operations Console & WhatsApp-style customer chat)
-- **Testing & Quality:** Pytest · Ruff
+| Route | Protection | Purpose |
+|---|---|---|
+| `GET/POST /ops/login` | Public | Operator sign-in (`HttpOnly; SameSite=Lax` signed cookie) |
+| `GET /ops` | Session/Basic | Live DB KPI dashboard (10s HTMX auto-refresh) |
+| `GET /ops/shipments` | Session/Basic | Search, filter (reason/status/outcome), paginate |
+| `GET /ops/shipments/{awb}` | Session/Basic | Details, courier remark, PII-masked chat, timeline & takeover |
+| `POST /ops/shipments/{awb}/{action}` | Session + CSRF | `takeover`, `reply`, `release`, `flag-review`, `sync` |
+| `* /api/shipments/*` | Session/Basic | Protected JSON shipment & timeline APIs |
 
 ---
 
-## Documentation
+## Security Considerations
 
-| Document | Purpose |
-|---|---|
-| [docs/discovery.md](docs/discovery.md) | ≤2-page discovery note (users, As-Is/To-Be, KPIs, scope, risks) |
-| [docs/requirements.md](docs/requirements.md) | Complete requirement matrix, pilot dataset analysis, edge cases, and test traceability matrix |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | End-to-end architecture, DB schema, state machine, TMS recovery, eval API, Ops Console |
-| [docs/tms_api.md](docs/tms_api.md) | Verified live TMS sandbox API schemas, recovery protocol, and unverified behaviors |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Branching, Conventional Commits, secret/PII checks, and engineering workflow |
-
----
-
-## Project Layout
-
-```text
-app/
-├── api/          # Evaluation API, webhook receiver, health endpoints
-├── agent/        # Language detection, PII masking, safety, parser, state machine, orchestrator
-├── core/         # Settings, DB session, PII-redacting logging
-├── models/       # SQLAlchemy ORM models
-├── schemas/      # Pydantic request/response contracts
-├── services/     # Validators (IST dates/slots/pincodes), write-back outbox, timeline, reminders, metrics
-├── templates/    # Jinja2 + HTMX templates (ops/ and chat/)
-├── tms/          # Rate limiter, resilient HTTPX client, paginated poller
-└── web/          # Ops console & WhatsApp-style web chat routes
-docs/             # Discovery note and requirements/traceability matrix
-eval/             # 300-sample evaluation harness (Phase 2)
-tests/            # Pytest suite mapped to requirement IDs (Phase 2)
-```
-
-> **Datasets & Secrets Policy:** Pilot datasets (`ndr_events.jsonl`, `sample_conversations.jsonl`), raw client materials, and `.env` files are intentionally excluded from Git via `.gitignore`. Place them locally when running Phase 2 tests and the evaluation harness.
+- Raw `tms_api_key` values are SHA-256 hashed (`tms_key_hash`), Fernet-encrypted at rest (`tms_key_enc`), and redacted from logs.
+- Logs redact Bearer tokens, API keys, passwords, CSRF tokens, payment links, 10-digit phone numbers, customer names, and street addresses/landmarks. (`awb` is retained as an operational correlation identifier.)
+- `build_safe_llm_prompt(...)` masks phones, names, addresses, and tokens prior to any future external LLM prompt.
+- Brand configs (`BrandConfig`) strictly forbid overriding `STOP` opt-out, confirmation gating, or no-promise rules.
+- `/ops/*` and `/api/shipments/*` fail closed when unauthenticated; all `/ops/*` mutations require verified per-session CSRF tokens.
+- `/healthz` hides raw database exception strings from callers.
 
 ---
 
-## Prerequisites & Supported Python Versions
+## Known Limitations & Deferred Work
 
-- **Supported Python:** **3.11 – 3.14** (verified on Python **3.11.6** with clean `.venv`; `pyproject.toml` specifies `requires-python = ">=3.11"`).
-- **Database:** PostgreSQL 14+ recommended for production (`DATABASE_URL=postgresql+psycopg://...`). SQLite works out of the box for local development and automated tests (`DATABASE_URL=sqlite:///./ndr_rescue.db`).
-- **Dependency management:** `pyproject.toml` is the single source of truth (no redundant `requirements.txt`).
-
-## Local Setup, Database & Running the App
-
-```bash
-# 1. Copy environment template and configure values (never commit .env)
-cp .env.example .env
-
-# 2. Generate a Fernet encryption key for persisted evaluator API keys
-python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-# Set APP_ENCRYPTION_KEY=<generated-key> in .env (mandatory in production)
-
-# 3. Create an isolated virtual environment and install dependencies
-python -m venv .venv
-.venv/bin/pip install -e ".[dev]"   # Windows: .venv\Scripts\python.exe -m pip install -e ".[dev]"
-
-# 4. Run the FastAPI server (creates tables automatically via init_db on startup)
-.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
-
-# 5. Run unit, agent flow, and evaluator API contract tests
-.venv/bin/python -m pytest -v
-
-# 6. Run Ruff lint check across app, tests, and eval
-.venv/bin/ruff check app tests eval
-
-# 7. Run the 300-sample conversation evaluation harness (requires local sample_conversations.jsonl)
-.venv/bin/python -m eval.run_eval
-```
-
-> **Database Note:** Tables are currently initialized via SQLAlchemy `Base.metadata.create_all()` on app startup. Production Alembic migrations are planned for the next phase alongside PostgreSQL deployment.
-> **Health Check:** `GET /healthz` verifies database connectivity and returns `{"status": "ok"}`.
-
-## Implementation Roadmap (Phase 2)
-
-1. **Scaffold & Database:** Core settings, PII-redacting logger, PostgreSQL schema, Alembic migrations, `/healthz`.
-2. **Validators & Resilient TMS Client (`M2` — Done):** IST date/slot rules (no Sundays), pincode validation & TTL caching, per-key 30 req/min limiter, `Retry-After` backoff, `Idempotency-Key` + reconcile-before-retry recovery, paginated NDR retrieval.
-3. **Conversation Agent Core:** Language detection, PII masking, safety interceptors (`STOP`, abuse, no-promise, redirect), rules-first multilingual parser, state machine, brand configs, optional masked-LLM fallback & cost ledger.
-4. **Orchestrator, Outbox & Reminders:** Row-locked turn processing, confirmation-gated write-back, append-only timeline, single-reminder escalation worker.
-5. **Evaluation API & Harness:** Exact `/api/eval/*` endpoints, webhook receiver, 300-sample eval harness, live TMS sandbox verification.
-6. **Ops Console & Customer Chat:** Jinja2 + HTMX queue, filters, conversation/timeline detail, human takeover, KPI/cost dashboard, interactive WhatsApp-style web chat.
-7. **Regression & Deployment:** Full Pytest suite, Docker/PostgreSQL verification, and final deployment readiness check.
+- External messaging integrations (Meta WhatsApp Cloud API, Twilio, Telegram) and outbound voice calling are deferred.
+- Rules-first NLU requires no LLM key; controlled masked-LLM fallback for unseen free-form phrasing is deferred.
+- Tables bootstrap via `Base.metadata.create_all()`; Alembic migrations are deferred for production PostgreSQL rollout.
+- Single operator credential pair via env vars (no multi-user RBAC table yet).
+- No background TMS poller or automatic reminder scheduler loop runs yet (`TmsClient.fetch_all_ndrs` and `orchestrator.send_reminder` are implemented and tested).
+- `conversation_messages.body` stores raw text alongside `body_redacted` (Ops Console displays only `body_redacted`); production deployments should enforce DB access control and retention policies.

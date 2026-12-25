@@ -10,6 +10,7 @@ from typing import Any
 from app.agent import handlers, language, parser, safety, templates
 from app.core.logging import log_event
 from app.models.conversation import Conversation
+from app.services.shipment_tracker import ShipmentTracker
 from app.services.state_manager import StateManager
 from app.tms.client import TmsClient
 from app.tms.exceptions import TmsError, TmsNotFoundError
@@ -49,6 +50,7 @@ class ConversationOrchestrator:
         now_fn: Callable[[], datetime] | None = None,
     ) -> None:
         self.state = state
+        self.tracker = ShipmentTracker(state.session)
         self._tms_client_factory = tms_client_factory or (lambda key: TmsClient(key))
         self._now_fn = now_fn
 
@@ -82,6 +84,11 @@ class ConversationOrchestrator:
             ndr=ndr,
             initial_language=initial_lang,
         )
+        shipment = self.tracker.upsert_from_ndr(
+            tenant_id=tenant.id,
+            ndr=ndr,
+            conversation_id=conv.id,
+        )
         self.state.add_event(
             conversation_id=conv.id,
             awb=conv.awb,
@@ -95,6 +102,17 @@ class ConversationOrchestrator:
             conv.stage = "OPTED_OUT"
             conv.final_outcome = "OPTED_OUT"
             conv.closed_at = _utcnow()
+            self.tracker.mark_conversation_started(
+                shipment=shipment,
+                conversation_id=conv.id,
+                language=initial_lang,
+                contacted=False,
+            )
+            self.tracker.mark_local_opt_out(
+                shipment=shipment,
+                conversation_id=conv.id,
+                tms_synced=True,
+            )
             self.state.add_event(
                 conversation_id=conv.id,
                 awb=conv.awb,
@@ -120,6 +138,12 @@ class ConversationOrchestrator:
             body=safe_opening,
             language=initial_lang,
             intent="opening",
+        )
+        self.tracker.mark_conversation_started(
+            shipment=shipment,
+            conversation_id=conv.id,
+            language=initial_lang,
+            contacted=True,
         )
         conv.last_outbound_json = [safe_opening]
         self.state.commit()
@@ -190,13 +214,21 @@ class ConversationOrchestrator:
         # Detect and update language dynamically on every turn.
         lang = language.detect_turn_language(cleaned, conv.language)
         conv.language = lang
-        self.state.add_message(
+        inbound_msg = self.state.add_message(
             conversation_id=conv.id,
             direction="inbound",
             sender="customer",
             body=cleaned,
             language=lang,
         )
+        shipment = self.tracker.get_shipment(conv.awb, tenant_id=conv.tenant_id)
+        if shipment is not None:
+            self.tracker.record_customer_response(
+                shipment=shipment,
+                conversation_id=conv.id,
+                message_id=inbound_msg.id,
+                language=lang,
+            )
 
         # ------------------------------------------------------------------
         # Global Safety Interceptors (Priority Order)
@@ -204,6 +236,13 @@ class ConversationOrchestrator:
         # 1. Abuse -> polite close, NO argument, NO TMS write-back.
         # Checked before opt-out so insults like "stop wasting my time" close politely.
         if safety.is_abuse(cleaned):
+            if shipment is not None:
+                self.tracker.mark_human_review(
+                    shipment=shipment,
+                    conversation_id=conv.id,
+                    reason="abusive_message_closed_politely",
+                    outcome="CLOSED_POLITELY",
+                )
             return self._finish_turn(
                 conv,
                 cleaned,
@@ -270,6 +309,15 @@ class ConversationOrchestrator:
             conv.stage = "NEEDS_HUMAN_REVIEW"
             conv.final_outcome = "NO_REPLY"
             conv.closed_at = _utcnow()
+            shipment = self.tracker.get_shipment(conv.awb, tenant_id=conv.tenant_id)
+            if shipment is not None:
+                self.tracker.mark_human_review(
+                    shipment=shipment,
+                    conversation_id=conv.id,
+                    reason="no_reply_after_one_reminder",
+                    outcome="NO_REPLY",
+                    contact_status="no_reply",
+                )
             self.state.add_event(
                 conversation_id=conv.id,
                 awb=conv.awb,
@@ -391,6 +439,14 @@ class ConversationOrchestrator:
                         ),
                     )
             except TmsError as exc:
+                shipment = self.tracker.get_shipment(conv.awb, tenant_id=conv.tenant_id)
+                if shipment is not None:
+                    self.tracker.mark_human_review(
+                        shipment=shipment,
+                        conversation_id=conv.id,
+                        reason="pincode_check_failed",
+                        outcome="NEEDS_HUMAN_REVIEW",
+                    )
                 self.state.add_event(
                     conversation_id=conv.id,
                     awb=conv.awb,
@@ -468,6 +524,15 @@ class ConversationOrchestrator:
             conv.final_outcome = _ACTION_OUTCOME_MAP.get(action_type, "NEEDS_HUMAN_REVIEW")
             conv.tms_result_json = existing.result_json
             conv.closed_at = _utcnow()
+            shipment = self.tracker.get_shipment(conv.awb, tenant_id=conv.tenant_id)
+            if shipment is not None:
+                self.tracker.apply_verified_write(
+                    shipment=shipment,
+                    conversation_id=conv.id,
+                    action_type=action_type,
+                    payload=payload,
+                    tms_result=existing.result_json,
+                )
             return self._finish_turn(
                 conv,
                 inbound_text,
@@ -523,6 +588,14 @@ class ConversationOrchestrator:
                 else "failed",
                 error_message=str(exc),
             )
+            shipment = self.tracker.get_shipment(conv.awb, tenant_id=conv.tenant_id)
+            if shipment is not None:
+                self.tracker.mark_human_review(
+                    shipment=shipment,
+                    conversation_id=conv.id,
+                    reason=f"tms_{action_type}_write_failed",
+                    outcome="NEEDS_HUMAN_REVIEW",
+                )
             log_event(
                 logger,
                 logging.ERROR,
@@ -545,6 +618,15 @@ class ConversationOrchestrator:
 
         result_dict = res.model_dump(mode="json")
         self.state.mark_write_succeeded(write_rec, result_dict)
+        shipment = self.tracker.get_shipment(conv.awb, tenant_id=conv.tenant_id)
+        if shipment is not None:
+            self.tracker.apply_verified_write(
+                shipment=shipment,
+                conversation_id=conv.id,
+                action_type=action_type,
+                payload=payload,
+                tms_result=result_dict,
+            )
         conv.confirmation_status = "confirmed"
         conv.tms_result_json = result_dict
         conv.pending_action_json = None
@@ -596,6 +678,13 @@ class ConversationOrchestrator:
             trigger_text=inbound_text,
             tms_synced=tms_synced,
         )
+        shipment = self.tracker.get_shipment(conv.awb, tenant_id=conv.tenant_id)
+        if shipment is not None:
+            self.tracker.mark_local_opt_out(
+                shipment=shipment,
+                conversation_id=conv.id,
+                tms_synced=tms_synced,
+            )
         conv.pending_action_json = None
         conv.closed_at = _utcnow()
         return self._finish_turn(

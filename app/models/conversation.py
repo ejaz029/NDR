@@ -75,6 +75,9 @@ class Conversation(Base):
     tms_result_json = Column(JSON, nullable=True)
     final_outcome = Column(String(40), nullable=True)
     reminder_count = Column(Integer, default=0, nullable=False)
+    owner_mode = Column(String(16), default="bot", nullable=False)  # bot | human
+    assigned_operator = Column(String(64), nullable=True)
+    taken_over_at = Column(DateTime(timezone=True), nullable=True)
 
     last_inbound_text = Column(Text, nullable=True)
     last_outbound_json = Column(JSON, nullable=True)

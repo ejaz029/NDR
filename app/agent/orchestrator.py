@@ -161,6 +161,36 @@ class ConversationOrchestrator:
         if conv.stage in _TERMINAL_SILENT_STAGES:
             return []
 
+        # Human takeover guard: suppress automatic replies while an operator owns the thread.
+        if getattr(conv, "owner_mode", "bot") == "human":
+            lang = language.detect_turn_language(cleaned, conv.language)
+            conv.language = lang
+            inbound_msg = self.state.add_message(
+                conversation_id=conv.id,
+                direction="inbound",
+                sender="customer",
+                body=cleaned,
+                language=lang,
+                intent="human_owned_inbound",
+            )
+            shipment = self.tracker.get_shipment(conv.awb, tenant_id=conv.tenant_id)
+            if shipment is not None:
+                self.tracker.record_customer_response(
+                    shipment=shipment,
+                    conversation_id=conv.id,
+                    message_id=inbound_msg.id,
+                    language=lang,
+                )
+            self.state.add_event(
+                conversation_id=conv.id,
+                awb=conv.awb,
+                event_type="bot_suppressed_human_takeover",
+                summary="Suppressed automated reply because an operator owns this conversation.",
+            )
+            conv.last_inbound_text = cleaned
+            self.state.commit()
+            return []
+
         # Duplicate retry guard: return prior reply without re-executing any write.
         if (
             conv.last_inbound_text is not None

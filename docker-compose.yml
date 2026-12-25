@@ -1,0 +1,41 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ndr_rescue
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-dev-only-change-me}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d ndr_rescue"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app:
+    build: .
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      DATABASE_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD:-local-dev-only-change-me}@db:5432/ndr_rescue
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:-}
+      OPS_BASIC_AUTH_USERNAME: ${OPS_BASIC_AUTH_USERNAME:-ops-admin}
+      OPS_BASIC_AUTH_PASSWORD: ${OPS_BASIC_AUTH_PASSWORD:-local-dev-only-change-me}
+      OPS_SESSION_SECRET: ${OPS_SESSION_SECRET:-}
+      OPS_COOKIE_SECURE: ${OPS_COOKIE_SECURE:-false}
+      TMS_BASE_URL: https://d2fx6o52qv8n2b.cloudfront.net
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  pgdata:

@@ -2,7 +2,7 @@
 
 **Save Failed Deliveries on WhatsApp**
 
-> **Repository Status:** Phase 1 (Analysis), **M2 (Resilient TMS Integration Layer)**, **M3 (Multilingual NDR Conversation Agent + Exact Eval API)**, and **M4 (Shipment Write-back, Append-Only Timeline & Tracking APIs)** are **complete**, lint-clean (**Ruff: 0 errors**), and tested (**109 pytest tests passing**, **300/300 sample conversations passing**). Ops Console, human takeover UI, WhatsApp/Twilio integration, and voice calling have **not** started yet.
+> **Repository Status:** Phase 1 (Analysis), **M2 (Resilient TMS Integration Layer)**, **M3 (Multilingual NDR Conversation Agent + Exact Eval API)**, **M4 (Shipment Write-back, Append-Only Timeline & Tracking APIs)**, and **M5 (Operations Console with Auth, CSRF, Live Metrics & Human Takeover)** are **complete**, lint-clean (**Ruff: 0 errors**), and tested (**113 pytest tests passing**, **300/300 sample conversations passing**). Voice calling and external WhatsApp/Telegram channels have **not** started yet.
 
 ---
 
@@ -34,6 +34,28 @@ The live evaluation harness interacts directly with two endpoints backed by the 
 - `POST /api/eval/conversations/{id}/messages` — Request: `{"text": "..."}` → Response: `{"messages": [{"text": "..."}]}`
 
 ---
+
+## Operations Console (M5)
+
+Configure operator credentials in `.env` before accessing `/ops` or `/api/shipments/*`:
+
+```env
+OPS_BASIC_AUTH_USERNAME=ops-admin
+OPS_BASIC_AUTH_PASSWORD=replace-with-strong-password
+OPS_SESSION_SECRET=replace-with-random-session-secret
+OPS_COOKIE_SECURE=false  # set true behind HTTPS in production
+```
+
+| Route | Purpose |
+|---|---|
+| `GET /ops/login` · `POST /ops/login` | Operator sign-in (sets HMAC-signed `HttpOnly; SameSite=Lax` cookie) |
+| `GET /ops` | Live KPI dashboard (auto-refreshes every 10s via HTMX; zero hardcoded metrics) |
+| `GET /ops/shipments` | Searchable, filterable, paginated shipment table |
+| `GET /ops/shipments/{awb}` | Shipment details, courier remark, PII-masked chat history, timeline & takeover controls |
+| `POST /ops/shipments/{awb}/takeover` · `/reply` · `/release` · `/flag-review` · `/sync` | CSRF-protected operator workflow actions (all recorded on `shipment_timeline`) |
+| `GET /api/shipments` · `/{awb}` · `/{awb}/conversations` · `POST /{awb}/sync` | Protected JSON APIs (accept Ops session cookie or HTTP Basic Auth) |
+
+> **Security:** `/ops/*` and `/api/shipments/*` fail closed when unauthenticated. `/api/eval/*` evaluator contracts remain unchanged and authenticate per request using the caller's `tms_api_key`.
 
 ## Architecture & Stack
 

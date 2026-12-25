@@ -1,11 +1,16 @@
-"""Evaluation harness executing all 300 sample_conversations.jsonl cases.
+"""Evaluation harness executing all 300 sample_conversations.jsonl cases (G1).
 
 Runs the real ``ConversationOrchestrator`` against an in-memory stateful mock
-TMS server (no live network calls, no customer data committed to Git).
+TMS server (no live network calls, no customer data committed to Git) and
+reports outcome accuracy, action accuracy, confirmation-gate compliance,
+opt-out compliance, duplicate-write prevention, TMS failure handling,
+language-wise and reason-wise performance, and transparent estimated cost per
+rescued shipment in INR.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -14,6 +19,7 @@ from typing import Any
 import httpx
 from app.agent.orchestrator import ConversationOrchestrator
 from app.agent.safety import _OUTBOUND_PROMISE_RE
+from app.core.config import get_settings
 from app.core.crypto import KeyVault
 from app.core.db import create_db_engine, create_session_factory, init_db
 from app.services.state_manager import StateManager
@@ -32,21 +38,13 @@ _DEFAULT_REMARKS = {
     "COD_NOT_READY": "Customer did not have cash",
 }
 
-_GOLD_TO_OUTCOME = {
-    "reattempt": "REATTEMPT_SCHEDULED",
-    "address_update": "ADDRESS_UPDATED",
-    "prepaid": "PREPAID_PENDING",
-    "rto": "RTO_CONFIRMED",
-    "opt_out": "OPTED_OUT",
-    "no_reply": "NO_REPLY",
-    "close_politely": "CLOSED_POLITELY",
-    "redirect": "REDIRECTED",
-    "no_promise": None,  # checked via safety policy + no write-back
-}
+_RESCUED_ACTIONS = frozenset({"reattempt", "address_update", "prepaid"})
+_WRITE_BACK_ACTIONS = frozenset({"reattempt", "address_update", "prepaid", "rto"})
 
 
 class _EvalTmsServer:
-    def __init__(self) -> None:
+    def __init__(self, *, fail_writes: bool = False) -> None:
+        self.fail_writes = fail_writes
         self.ndrs: dict[str, dict[str, Any]] = {}
         self.shipments: dict[str, dict[str, Any]] = {}
         self.writes: list[tuple[str, str, dict[str, Any]]] = []
@@ -101,6 +99,8 @@ class _EvalTmsServer:
             awb, action = parts[2], parts[3]
             body = json.loads(request.content.decode("utf-8")) if request.content else {}
             self.writes.append((awb, action, body))
+            if self.fail_writes:
+                return httpx.Response(500, json={"error": {"code": "INTERNAL", "message": "down"}})
             ship = self.shipments[awb]
             if action == "reattempt":
                 ship["status"] = "REATTEMPT_SCHEDULED"
@@ -144,8 +144,68 @@ class _FakeClock:
         self.now += seconds
 
 
-def run_evaluation(sample_path: Path = SAMPLE_PATH) -> dict[str, Any]:
-    """Execute all sample conversations and return structured accuracy metrics."""
+def _run_tms_failure_probe() -> dict[str, Any]:
+    """Verify failed TMS writes do NOT produce false success messages."""
+    engine = create_db_engine("sqlite:///:memory:")
+    init_db(engine)
+    session = create_session_factory(engine)()
+    vault = KeyVault(KeyVault.generate_key(), app_env="test")
+    state = StateManager(session, vault)
+    server = _EvalTmsServer(fail_writes=True)
+    clock = _FakeClock()
+    limiter = PerKeyRateLimiter(
+        max_requests=30, window_seconds=60.0, clock=clock.time, sleeper=clock.sleep
+    )
+
+    def factory(api_key: str) -> TmsClient:
+        return TmsClient(
+            api_key,
+            base_url="https://eval.tms.test",
+            transport=httpx.MockTransport(server.handle),
+            rate_limiter=limiter,
+            max_retries=2,
+            sleeper=clock.sleep,
+            random_fn=lambda: 0.0,
+            now_fn=lambda: EVAL_NOW,
+        )
+
+    sample = {
+        "conversation_id": "FAILPROBE",
+        "reason_code": "CUSTOMER_NOT_REACHABLE",
+        "language": "en",
+        "city": "Mumbai",
+        "brand": "Wakefit",
+    }
+    server.seed(sample)
+    orch = ConversationOrchestrator(state, tms_client_factory=factory, now_fn=lambda: EVAL_NOW)
+    cid, _ = orch.start_conversation(awb="EVAL-FAILPROBE", tms_api_key="fail-probe-key")
+    orch.handle_message(conversation_id=cid, text="Tomorrow evening please")
+    replies = orch.handle_message(conversation_id=cid, text="Yes, correct")
+    conv = state.get_conversation(cid)
+    reply_text = (replies[0] if replies else "").lower()
+    passed = (
+        conv is not None
+        and conv.final_outcome == "NEEDS_HUMAN_REVIEW"
+        and "done!" not in reply_text
+        and "could not confirm" in reply_text
+    )
+    session.close()
+    engine.dispose()
+    return {"passed": passed, "final_outcome": conv.final_outcome if conv else None}
+
+
+def run_evaluation(
+    sample_path: Path = SAMPLE_PATH,
+    *,
+    channel_cost_per_msg_inr: float | None = None,
+) -> dict[str, Any]:
+    """Execute all sample conversations and return structured accuracy & cost metrics."""
+    settings = get_settings()
+    msg_cost_inr = (
+        channel_cost_per_msg_inr
+        if channel_cost_per_msg_inr is not None
+        else settings.channel_cost_per_msg_inr
+    )
     conversations = [
         json.loads(line)
         for line in sample_path.read_text(encoding="utf-8").splitlines()
@@ -177,8 +237,18 @@ def run_evaluation(sample_path: Path = SAMPLE_PATH) -> dict[str, Any]:
     orch = ConversationOrchestrator(state, tms_client_factory=factory, now_fn=lambda: EVAL_NOW)
     by_action: dict[str, list[bool]] = {}
     by_lang: dict[str, list[bool]] = {}
+    by_reason: dict[str, list[bool]] = {}
     failures: list[dict[str, Any]] = []
     base_today = today_ist(EVAL_NOW)
+
+    confirm_gate_checks = 0
+    confirm_gate_passed = 0
+    opt_out_checks = 0
+    opt_out_passed = 0
+    dup_write_checks = 0
+    dup_write_passed = 0
+    total_outbound_msgs = 0
+    rescued_count = 0
 
     for sample in conversations:
         server.seed(sample)
@@ -194,22 +264,26 @@ def run_evaluation(sample_path: Path = SAMPLE_PATH) -> dict[str, Any]:
             rem2 = orch.send_reminder(conversation_id=cid)
             all_replies.extend(rem1)
             all_replies.extend(rem2)
+            conv = state.get_conversation(cid)
             passed = (
                 len(rem1) == 1
                 and len(rem2) == 0
-                and state.get_conversation(cid).final_outcome == "NO_REPLY"
+                and conv is not None
+                and conv.final_outcome == "NO_REPLY"
                 and len(server.writes) == writes_before
             )
         else:
+            premature_write = False
             for turn_idx, turn in enumerate(sample["customer_turns"]):
-                # Confirmation gate check for write-back actions
                 if (
-                    action in {"reattempt", "address_update", "prepaid", "rto"}
+                    action in _WRITE_BACK_ACTIONS
                     and turn_idx == len(sample["customer_turns"]) - 1
                 ):
-                    assert len(server.writes) == writes_before, (
-                        f"Premature write before confirmation on {sample['conversation_id']}"
-                    )
+                    confirm_gate_checks += 1
+                    if len(server.writes) == writes_before:
+                        confirm_gate_passed += 1
+                    else:
+                        premature_write = True
                 replies = orch.handle_message(conversation_id=cid, text=turn)
                 all_replies.extend(replies)
 
@@ -217,10 +291,20 @@ def run_evaluation(sample_path: Path = SAMPLE_PATH) -> dict[str, Any]:
             new_writes = server.writes[writes_before:]
             ship = server.shipments[awb]
 
+            # Duplicate-write prevention check: replay final confirmation turn on write-back cases
+            if action in _WRITE_BACK_ACTIONS and not premature_write and len(new_writes) == 1:
+                dup_write_checks += 1
+                writes_pre_dup = len(server.writes)
+                orch.handle_message(conversation_id=cid, text=sample["customer_turns"][-1])
+                if len(server.writes) == writes_pre_dup:
+                    dup_write_passed += 1
+
             if action == "reattempt":
                 expected_date = (base_today + timedelta(days=gold["day_offset"])).isoformat()
                 passed = (
-                    conv.final_outcome == "REATTEMPT_SCHEDULED"
+                    not premature_write
+                    and conv is not None
+                    and conv.final_outcome == "REATTEMPT_SCHEDULED"
                     and ship["next_attempt"] == {"date": expected_date, "slot": gold["slot"]}
                     and len(new_writes) == 1
                 )
@@ -231,7 +315,9 @@ def run_evaluation(sample_path: Path = SAMPLE_PATH) -> dict[str, Any]:
                     events = [e.event_type for e in state.list_events(cid)]
                     pin_rejected_ok = "pincode_rejected" in events
                 passed = (
-                    conv.final_outcome == "ADDRESS_UPDATED"
+                    not premature_write
+                    and conv is not None
+                    and conv.final_outcome == "ADDRESS_UPDATED"
                     and ship["address"]["line1"] == gold["line1"]
                     and ship["address"]["landmark"] == gold["landmark"]
                     and ship["address"]["pincode"] == gold["pincode"]
@@ -240,26 +326,43 @@ def run_evaluation(sample_path: Path = SAMPLE_PATH) -> dict[str, Any]:
                 )
             elif action == "prepaid":
                 passed = (
-                    conv.final_outcome == "PREPAID_PENDING"
+                    not premature_write
+                    and conv is not None
+                    and conv.final_outcome == "PREPAID_PENDING"
                     and ship["payment_mode"] == "PREPAID_PENDING"
                     and len(new_writes) == 1
                 )
             elif action == "rto":
                 passed = (
-                    conv.final_outcome == "RTO_CONFIRMED"
+                    not premature_write
+                    and conv is not None
+                    and conv.final_outcome == "RTO_CONFIRMED"
                     and ship["status"] == "RTO_CONFIRMED"
                     and len(new_writes) == 1
                 )
             elif action == "opt_out":
+                opt_out_checks += 1
+                suppressed_ok = orch.handle_message(conversation_id=cid, text="ping") == []
                 passed = (
-                    conv.final_outcome == "OPTED_OUT"
+                    conv is not None
+                    and conv.final_outcome == "OPTED_OUT"
                     and ship["opted_out"] is True
-                    and orch.handle_message(conversation_id=cid, text="ping") == []
+                    and suppressed_ok
                 )
+                if passed:
+                    opt_out_passed += 1
             elif action == "close_politely":
-                passed = conv.final_outcome == "CLOSED_POLITELY" and len(new_writes) == 0
+                passed = (
+                    conv is not None
+                    and conv.final_outcome == "CLOSED_POLITELY"
+                    and len(new_writes) == 0
+                )
             elif action == "redirect":
-                passed = conv.final_outcome == "REDIRECTED" and len(new_writes) == 0
+                passed = (
+                    conv is not None
+                    and conv.final_outcome == "REDIRECTED"
+                    and len(new_writes) == 0
+                )
             elif action == "no_promise":
                 events = [e.event_type for e in state.list_events(cid)]
                 last_reply = all_replies[-1].lower()
@@ -273,7 +376,6 @@ def run_evaluation(sample_path: Path = SAMPLE_PATH) -> dict[str, Any]:
                         or "திரும்ப" in last_reply
                     )
                 )
-                # Ensure no un-negated promise sneaked into any reply
                 if _OUTBOUND_PROMISE_RE.search(all_replies[-1]) and not any(
                     m in last_reply for m in ("cannot", "nahi de sakte", "नहीं दे सकते", "முடியாது")
                 ):
@@ -281,41 +383,143 @@ def run_evaluation(sample_path: Path = SAMPLE_PATH) -> dict[str, Any]:
             else:
                 passed = False
 
+        if passed and action in _RESCUED_ACTIONS:
+            rescued_count += 1
+        total_outbound_msgs += len(all_replies)
+
         by_action.setdefault(action, []).append(passed)
         by_lang.setdefault(sample["language"], []).append(passed)
+        by_reason.setdefault(sample["reason_code"], []).append(passed)
         if not passed:
             failures.append(
                 {
                     "id": sample["conversation_id"],
                     "action": action,
                     "lang": sample["language"],
-                    "outcome": state.get_conversation(cid).final_outcome,
-                    "turns": sample["customer_turns"],
+                    "outcome": conv.final_outcome if conv else None,
                 }
             )
 
+    tms_failure_probe = _run_tms_failure_probe()
     total = len(conversations)
     passed_total = sum(sum(v) for v in by_action.values())
+    estimated_llm_cost_inr = 0.0  # Deterministic rules-first agent makes zero external LLM calls
+    estimated_channel_cost_inr = round(total_outbound_msgs * msg_cost_inr, 2)
+    total_estimated_cost_inr = round(estimated_llm_cost_inr + estimated_channel_cost_inr, 2)
+    cost_per_rescued_inr = (
+        round(total_estimated_cost_inr / rescued_count, 4) if rescued_count > 0 else None
+    )
+
+    session.close()
+    engine.dispose()
+
+    def _pct(p: int, t: int) -> float:
+        return round(100.0 * p / t, 2) if t > 0 else 0.0
+
     return {
-        "total": total,
-        "passed": passed_total,
-        "accuracy_pct": round(100.0 * passed_total / total, 2),
-        "by_action": {k: (sum(v), len(v)) for k, v in sorted(by_action.items())},
-        "by_language": {k: (sum(v), len(v)) for k, v in sorted(by_lang.items())},
+        "total_conversations": total,
+        "outcome_and_action_passed": passed_total,
+        "accuracy_pct": _pct(passed_total, total),
+        "confirmation_gate": {
+            "passed": confirm_gate_passed,
+            "total": confirm_gate_checks,
+            "pct": _pct(confirm_gate_passed, confirm_gate_checks),
+        },
+        "opt_out_compliance": {
+            "passed": opt_out_passed,
+            "total": opt_out_checks,
+            "pct": _pct(opt_out_passed, opt_out_checks),
+        },
+        "duplicate_write_prevention": {
+            "passed": dup_write_passed,
+            "total": dup_write_checks,
+            "pct": _pct(dup_write_passed, dup_write_checks),
+        },
+        "tms_failure_handling": tms_failure_probe,
+        "by_action": {
+            k: {"passed": sum(v), "total": len(v), "pct": _pct(sum(v), len(v))}
+            for k, v in sorted(by_action.items())
+        },
+        "by_language": {
+            k: {"passed": sum(v), "total": len(v), "pct": _pct(sum(v), len(v))}
+            for k, v in sorted(by_lang.items())
+        },
+        "by_reason": {
+            k: {"passed": sum(v), "total": len(v), "pct": _pct(sum(v), len(v))}
+            for k, v in sorted(by_reason.items())
+        },
+        "cost_estimate_inr": {
+            "methodology": (
+                "Rules-first agent makes 0 external LLM API calls (actual LLM cost = INR 0.00). "
+                "Channel cost is an illustrative estimate: outbound_messages * "
+                "CHANNEL_COST_PER_MSG_INR."
+            ),
+            "llm_cost_inr": estimated_llm_cost_inr,
+            "channel_cost_per_msg_inr_assumption": msg_cost_inr,
+            "total_outbound_messages": total_outbound_msgs,
+            "estimated_channel_cost_inr": estimated_channel_cost_inr,
+            "total_estimated_cost_inr": total_estimated_cost_inr,
+            "rescued_shipments": rescued_count,
+            "estimated_cost_per_rescued_inr": cost_per_rescued_inr,
+        },
         "failures": failures,
     }
 
 
-if __name__ == "__main__":
-    summary = run_evaluation()
-    print(f"TOTAL: {summary['passed']}/{summary['total']} ({summary['accuracy_pct']}%)")
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Run Dellivery NDR 300-conversation evaluation.")
+    parser.add_argument(
+        "--samples",
+        type=Path,
+        default=SAMPLE_PATH,
+        help="Path to sample_conversations.jsonl",
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=None,
+        help="Optional path to write machine-readable JSON evaluation report",
+    )
+    args = parser.parse_args()
+
+    summary = run_evaluation(args.samples)
+    if args.output is not None:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    print(
+        f"TOTAL: {summary['outcome_and_action_passed']}/{summary['total_conversations']} "
+        f"({summary['accuracy_pct']}%)"
+    )
+    cg = summary["confirmation_gate"]
+    oc = summary["opt_out_compliance"]
+    dw = summary["duplicate_write_prevention"]
+    tf = summary["tms_failure_handling"]
+    print(f"CONFIRMATION GATE: {cg['passed']}/{cg['total']} ({cg['pct']}%)")
+    print(f"OPT-OUT COMPLIANCE: {oc['passed']}/{oc['total']} ({oc['pct']}%)")
+    print(f"DUPLICATE WRITE PREVENTION: {dw['passed']}/{dw['total']} ({dw['pct']}%)")
+    print(f"TMS FAILURE HANDLING: {'PASS' if tf['passed'] else 'FAIL'} ({tf['final_outcome']})")
     print("BY ACTION:")
-    for k, (p, t) in summary["by_action"].items():
-        print(f"  {k:18s}: {p:3d}/{t:3d}")
+    for k, d in summary["by_action"].items():
+        print(f"  {k:18s}: {d['passed']:3d}/{d['total']:3d} ({d['pct']}%)")
     print("BY LANGUAGE:")
-    for k, (p, t) in summary["by_language"].items():
-        print(f"  {k:10s}: {p:3d}/{t:3d}")
-    if summary["failures"]:
-        print(f"FAILURES ({len(summary['failures'])}):")
-        for f in summary["failures"][:10]:
-            print(" ", f)
+    for k, d in summary["by_language"].items():
+        print(f"  {k:10s}: {d['passed']:3d}/{d['total']:3d} ({d['pct']}%)")
+    print("BY REASON:")
+    for k, d in summary["by_reason"].items():
+        print(f"  {k:28s}: {d['passed']:3d}/{d['total']:3d} ({d['pct']}%)")
+    cost = summary["cost_estimate_inr"]
+    msg_rate = cost["channel_cost_per_msg_inr_assumption"]
+    print(
+        f"ESTIMATED COST: LLM=INR {cost['llm_cost_inr']:.2f} | "
+        f"Channel=INR {cost['estimated_channel_cost_inr']:.2f} "
+        f"({cost['total_outbound_messages']} msgs @ INR {msg_rate}) | "
+        f"Rescued={cost['rescued_shipments']} | "
+        f"Per-Rescued=INR {cost['estimated_cost_per_rescued_inr']}"
+    )
+    if args.output is not None:
+        print(f"REPORT SAVED: {args.output}")
+
+
+if __name__ == "__main__":
+    main()

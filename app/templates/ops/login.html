@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sign in — Dellivery Ops Console</title>
+  <link rel="stylesheet" href="/static/ops.css" />
+</head>
+<body>
+  <div class="login-page">
+    <div class="login-card">
+      <div class="brand" style="padding: 0 0 18px; border-bottom: 1px solid var(--border); margin-bottom: 20px;">
+        <div class="brand-mark">D</div>
+        <div>
+          <div class="brand-title" style="color: var(--text);">Dellivery Ops Console</div>
+          <div class="brand-sub">NDR Rescue Operations</div>
+        </div>
+      </div>
+
+      <h1>Operator Sign In</h1>
+      <p>Authenticate to monitor shipments, inspect timelines, and take over conversations.</p>
+
+      {% if error %}
+      <div class="alert alert-error" role="alert">{{ error }}</div>
+      {% endif %}
+
+      <form method="post" action="/ops/login" autocomplete="off">
+        <div class="field">
+          <label for="username">Username</label>
+          <input id="username" name="username" type="text" required autofocus placeholder="ops-admin" />
+        </div>
+        <div class="field">
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" required placeholder="••••••••" />
+        </div>
+        <button type="submit" class="btn btn-primary" style="width: 100%; margin-top: 6px;">Sign In</button>
+      </form>
+    </div>
+  </div>
+</body>
+</html>

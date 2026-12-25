@@ -1,0 +1,23 @@
+{% extends "ops/base.html" %}
+
+{% block title %}Dashboard — Dellivery Ops Console{% endblock %}
+{% block heading %}Operations Dashboard{% endblock %}
+{% block subheading %}Live metrics calculated directly from database records (auto-refreshes every 10s){% endblock %}
+
+{% block header_actions %}
+<button
+  type="button"
+  class="btn btn-sm"
+  hx-get="/ops/partials/metrics"
+  hx-target="#metrics-panel"
+  hx-swap="outerHTML"
+  onclick="if (!window.htmx) location.reload();"
+>
+  &#8635; Refresh Now
+</button>
+<a href="/ops/shipments" class="btn btn-primary btn-sm">View Shipments</a>
+{% endblock %}
+
+{% block content %}
+  {% include "ops/partials/metrics_panel.html" %}
+{% endblock %}

@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="csrf-token" content="{{ user.csrf_token if user else '' }}" />
+  <title>{% block title %}Dellivery Ops Console{% endblock %}</title>
+  <link rel="stylesheet" href="/static/ops.css" />
+  <script src="https://unpkg.com/htmx.org@2.0.4" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">D</div>
+        <div>
+          <div class="brand-title">Dellivery Ops</div>
+          <div class="brand-sub">NDR Rescue Console</div>
+        </div>
+      </div>
+
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="/ops" class="{% if active_nav == 'dashboard' %}active{% endif %}">
+          <span>&#9632;</span> Dashboard
+        </a>
+        <a href="/ops/shipments" class="{% if active_nav == 'shipments' %}active{% endif %}">
+          <span>&#9776;</span> Shipments
+        </a>
+      </nav>
+
+      {% if user %}
+      <div class="sidebar-footer">
+        <div class="operator-meta">
+          Signed in as
+          <strong>{{ user.username }}</strong>
+        </div>
+        <form method="post" action="/ops/logout">
+          <input type="hidden" name="csrf_token" value="{{ user.csrf_token }}" />
+          <button type="submit" class="btn btn-ghost-dark btn-sm">Sign out</button>
+        </form>
+      </div>
+      {% endif %}
+    </aside>
+
+    <div class="main">
+      <header class="topbar">
+        <div>
+          <h1>{% block heading %}Operations Console{% endblock %}</h1>
+          <div class="topbar-sub">{% block subheading %}Live NDR rescue tracking and operator controls{% endblock %}</div>
+        </div>
+        <div class="topbar-actions">
+          {% block header_actions %}{% endblock %}
+        </div>
+      </header>
+
+      <main class="content">
+        {% block content %}{% endblock %}
+      </main>
+    </div>
+  </div>
+</body>
+</html>

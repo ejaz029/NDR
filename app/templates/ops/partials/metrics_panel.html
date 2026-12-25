@@ -1,0 +1,107 @@
+<div
+  id="metrics-panel"
+  hx-get="/ops/partials/metrics"
+  hx-trigger="every 10s"
+  hx-swap="outerHTML"
+>
+  <section class="kpi-grid" aria-label="Operational KPIs">
+    <div class="kpi-card">
+      <div class="kpi-label">Total NDR Shipments</div>
+      <div class="kpi-value">{{ metrics.total_ndrs }}</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Customers Contacted</div>
+      <div class="kpi-value">{{ metrics.customers_contacted }}</div>
+    </div>
+    <div class="kpi-card highlight">
+      <div class="kpi-label">Successfully Rescued</div>
+      <div class="kpi-value">{{ metrics.rescued_shipments }}</div>
+    </div>
+    <div class="kpi-card highlight">
+      <div class="kpi-label">Rescue Percentage</div>
+      <div class="kpi-value">{{ "%.1f"|format(metrics.rescue_pct) }}%</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Avg Time to Resolve</div>
+      <div class="kpi-value">
+        {% if metrics.avg_resolution_minutes is not none %}
+          {{ "%.1f"|format(metrics.avg_resolution_minutes) }}m
+        {% else %}
+          —
+        {% endif %}
+      </div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Reattempts Scheduled</div>
+      <div class="kpi-value">{{ metrics.reattempts_scheduled }}</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Address Corrections</div>
+      <div class="kpi-value">{{ metrics.address_corrections }}</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Prepaid Conversions</div>
+      <div class="kpi-value">{{ metrics.prepaid_conversions }}</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">RTO Confirmations</div>
+      <div class="kpi-value">{{ metrics.rto_confirmations }}</div>
+    </div>
+    <div class="kpi-card {% if metrics.pending_human_review > 0 %}warn{% endif %}">
+      <div class="kpi-label">Pending Human Review</div>
+      <div class="kpi-value">{{ metrics.pending_human_review }}</div>
+    </div>
+  </section>
+
+  <div class="two-col">
+    <section class="card">
+      <div class="card-header">
+        <h2 class="card-title">NDR Reason Breakdown</h2>
+        <span class="badge badge-neutral">{{ metrics.total_ndrs }} total</span>
+      </div>
+      {% if metrics.reason_breakdown %}
+        {% set max_count = metrics.reason_breakdown[0][1] %}
+        {% for reason, count in metrics.reason_breakdown %}
+        <div class="reason-row">
+          <div class="mono">{{ reason }}</div>
+          <div class="bar-track">
+            <div class="bar-fill" style="width: {{ ((count / max_count) * 100)|round|int }}%;"></div>
+          </div>
+          <div style="text-align: right; font-weight: 600;">{{ count }}</div>
+        </div>
+        {% endfor %}
+      {% else %}
+        <div class="empty-state">
+          No NDR shipments tracked yet. Start a conversation via the evaluator API or sync shipments.
+        </div>
+      {% endif %}
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <h2 class="card-title">Recent Timeline Activity</h2>
+        <span class="badge badge-info">Live DB</span>
+      </div>
+      {% if metrics.recent_events %}
+      <ul class="timeline">
+        {% for evt in metrics.recent_events %}
+        <li>
+          <div style="display: flex; justify-content: space-between; gap: 10px;">
+            <span class="tl-event">{{ evt.event_type }}</span>
+            <span class="tl-time">{{ evt.occurred_at.strftime('%Y-%m-%d %H:%M UTC') }}</span>
+          </div>
+          <div class="tl-meta">
+            <a class="mono" href="/ops/shipments/{{ evt.awb }}">{{ evt.awb }}</a>
+            {% if evt.metadata_json %}
+              &middot; <span class="mono">{{ evt.metadata_json|tojson }}</span>
+            {% endif %}
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+        <div class="empty-state">No shipment events recorded yet.</div>
+      {% endif %}
+    </section>
+  </div>
+</div>

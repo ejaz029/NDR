@@ -2,7 +2,7 @@
 
 **Save Failed Deliveries on WhatsApp**
 
-> **Repository Status:** Phase 1 (Analysis), **M2 (Resilient TMS Integration Layer)**, and **M3 (Multilingual NDR Conversation Agent + Exact Eval API)** are **complete**, lint-clean (**Ruff: 0 errors**), and tested (**103 pytest tests passing**, **300/300 sample conversations passing**). Ops Console, human takeover UI, WhatsApp/Twilio integration, and voice calling have **not** started yet.
+> **Repository Status:** Phase 1 (Analysis), **M2 (Resilient TMS Integration Layer)**, **M3 (Multilingual NDR Conversation Agent + Exact Eval API)**, and **M4 (Shipment Write-back, Append-Only Timeline & Tracking APIs)** are **complete**, lint-clean (**Ruff: 0 errors**), and tested (**109 pytest tests passing**, **300/300 sample conversations passing**). Ops Console, human takeover UI, WhatsApp/Twilio integration, and voice calling have **not** started yet.
 
 ---
 

@@ -33,6 +33,11 @@ def create_app(
     cfg = settings or get_settings()
     configure_logging(cfg.log_level)
 
+    if cfg.app_env.lower() == "production" and cfg.database_url.strip().startswith("sqlite"):
+        raise RuntimeError(
+            "SQLite is not permitted in production. Set DATABASE_URL to a PostgreSQL instance."
+        )
+
     engine = create_db_engine(cfg.database_url)
     init_db(engine)
     session_factory = create_session_factory(engine)

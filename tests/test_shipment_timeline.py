@@ -54,6 +54,9 @@ def _make_client(
         app_env="test",
         database_url=f"sqlite:///{db_path.as_posix()}",
         app_encryption_key=key,
+        ops_basic_auth_username="ops-admin",
+        ops_basic_auth_password="test-ops-password",
+        ops_session_secret="test-session-secret-32-chars-min",
     )
     clock = _FakeClock()
     limiter = PerKeyRateLimiter(
@@ -76,7 +79,9 @@ def _make_client(
         )
 
     app = create_app(settings=settings, tms_client_factory=factory, now_fn=lambda: FIXED_NOW)
-    return TestClient(app), key, app.state.engine
+    client = TestClient(app)
+    client.auth = ("ops-admin", "test-ops-password")
+    return client, key, app.state.engine
 
 
 def _run_eval_flow(client: TestClient, awb: str, turns: list[str], key: str = "eval-k1") -> str:

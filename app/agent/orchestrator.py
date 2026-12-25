@@ -8,6 +8,12 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.agent import handlers, language, parser, safety, templates
+from app.agent.brands import (
+    ALLOWED_TMS_ACTIONS,
+    BrandRegistry,
+    disallowed_action_message,
+    get_default_brand_registry,
+)
 from app.core.logging import log_event
 from app.models.conversation import Conversation
 from app.services.shipment_tracker import ShipmentTracker
@@ -48,11 +54,13 @@ class ConversationOrchestrator:
         *,
         tms_client_factory: TmsClientFactory | None = None,
         now_fn: Callable[[], datetime] | None = None,
+        brand_registry: BrandRegistry | None = None,
     ) -> None:
         self.state = state
         self.tracker = ShipmentTracker(state.session)
         self._tms_client_factory = tms_client_factory or (lambda key: TmsClient(key))
         self._now_fn = now_fn
+        self._brands = brand_registry or get_default_brand_registry()
 
     # ------------------------------------------------------------------
     # Public entry points
@@ -75,10 +83,12 @@ class ConversationOrchestrator:
                 error_code="NDR_NOT_FOUND",
             )
         ndr = matching[0]
-        initial_lang = language.detect_initial_language(
+        brand_cfg = self._brands.get(ndr.brand)
+        detected_lang = language.detect_initial_language(
             ndr.customer.preferred_language,
             ndr.address.city,
         )
+        initial_lang = brand_cfg.resolve_language(detected_lang)
         conv = self.state.create_conversation(
             tenant_id=tenant.id,
             ndr=ndr,
@@ -122,7 +132,7 @@ class ConversationOrchestrator:
             self.state.commit()
             return conv.id, []
 
-        opening = templates.opening_message(
+        opening = brand_cfg.style_prefix(initial_lang) + templates.opening_message(
             reason_code=conv.reason_code,
             courier_remark=conv.courier_remark,
             awb=conv.awb,
@@ -241,8 +251,10 @@ class ConversationOrchestrator:
             self.state.commit()
             return replies
 
-        # Detect and update language dynamically on every turn.
-        lang = language.detect_turn_language(cleaned, conv.language)
+        # Detect and update language dynamically on every turn (clamped to brand languages).
+        brand_cfg = self._brands.get(conv.brand)
+        detected_lang = language.detect_turn_language(cleaned, conv.language)
+        lang = brand_cfg.resolve_language(detected_lang)
         conv.language = lang
         inbound_msg = self.state.add_message(
             conversation_id=conv.id,
@@ -512,6 +524,36 @@ class ConversationOrchestrator:
             )
 
         conv.collected_json = decision.collected
+        brand_cfg = self._brands.get(conv.brand)
+        if decision.pending_action is not None:
+            proposed_action = decision.pending_action.action_type
+            if proposed_action not in ALLOWED_TMS_ACTIONS or not brand_cfg.allows_action(
+                proposed_action
+            ):
+                conv.pending_action_json = None
+                conv.confirmation_status = "none"
+                shipment = self.tracker.get_shipment(conv.awb, tenant_id=conv.tenant_id)
+                if shipment is not None:
+                    self.tracker.mark_human_review(
+                        shipment=shipment,
+                        conversation_id=conv.id,
+                        reason=f"action_disallowed_by_brand:{proposed_action}",
+                        outcome="NEEDS_HUMAN_REVIEW",
+                    )
+                return self._finish_turn(
+                    conv,
+                    text,
+                    disallowed_action_message(lang, proposed_action, brand_cfg.brand_name),
+                    next_stage="NEEDS_HUMAN_REVIEW",
+                    final_outcome="NEEDS_HUMAN_REVIEW",
+                    intent="brand_action_disallowed",
+                    event_type="brand_action_disallowed",
+                    event_summary=(
+                        f"Blocked disallowed action '{proposed_action}' for brand "
+                        f"'{brand_cfg.brand_name}'."
+                    ),
+                )
+
         conv.confirmation_status = decision.confirmation_status
         conv.pending_action_json = (
             {
@@ -542,6 +584,31 @@ class ConversationOrchestrator:
     ) -> list[str]:
         action_type = str(pending.get("action_type", ""))
         payload = dict(pending.get("payload", {}))
+        brand_cfg = self._brands.get(conv.brand)
+
+        # Strict global allowlist + brand-level action enforcement before any TMS call.
+        if action_type not in ALLOWED_TMS_ACTIONS or not brand_cfg.allows_action(action_type):
+            conv.pending_action_json = None
+            conv.confirmation_status = "none"
+            shipment = self.tracker.get_shipment(conv.awb, tenant_id=conv.tenant_id)
+            if shipment is not None:
+                self.tracker.mark_human_review(
+                    shipment=shipment,
+                    conversation_id=conv.id,
+                    reason=f"action_blocked:{action_type}",
+                    outcome="NEEDS_HUMAN_REVIEW",
+                )
+            return self._finish_turn(
+                conv,
+                inbound_text,
+                disallowed_action_message(lang, action_type, brand_cfg.brand_name),
+                next_stage="NEEDS_HUMAN_REVIEW",
+                final_outcome="NEEDS_HUMAN_REVIEW",
+                intent="action_blocked",
+                event_type="action_blocked",
+                event_summary=f"Blocked action '{action_type}' at execution gate.",
+            )
+
         api_key = self.state.get_tenant_api_key(conv.tenant_id)
         idem_key = build_idempotency_key(api_key, conv.awb, action_type, payload)
 

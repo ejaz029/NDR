@@ -5,11 +5,13 @@ Note: Does not alter existing ``/api/eval/*`` evaluator endpoints.
 
 from __future__ import annotations
 
+import re
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.security import OpsUser, require_api_auth
+from app.core.security import OpsUser, require_api_auth, require_operator_api_auth
 from app.models.conversation import Conversation
 from app.schemas.shipment import (
     ConversationMessageOut,
@@ -52,7 +54,7 @@ def list_shipments(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     session: Session = Depends(_get_db),  # noqa: B008
-    _: OpsUser = Depends(require_api_auth),  # noqa: B008
+    user: OpsUser = Depends(require_api_auth),  # noqa: B008
 ) -> ShipmentListOut:
     """List tracked shipments with optional status, outcome, and reason filters."""
     tracker = ShipmentTracker(session)
@@ -74,10 +76,13 @@ def list_shipments(
         limit=limit,
         offset=offset,
     )
-    return ShipmentListOut(
-        total=total,
-        items=[ShipmentSummaryOut.model_validate(item) for item in items],
-    )
+    out_items = []
+    for item in items:
+        summary = ShipmentSummaryOut.model_validate(item)
+        if user.is_reviewer and summary.payment_link:
+            summary = summary.model_copy(update={"payment_link": "[HIDDEN_IN_REVIEWER_DEMO]"})
+        out_items.append(summary)
+    return ShipmentListOut(total=total, items=out_items)
 
 
 @router.get("/{awb}", response_model=ShipmentDetailOut)
@@ -85,6 +90,7 @@ def get_shipment_detail(
     awb: str,
     tenant_id: str | None = Query(default=None),
     session: Session = Depends(_get_db),  # noqa: B008
+    user: OpsUser = Depends(require_api_auth),  # noqa: B008
 ) -> ShipmentDetailOut:
     """Retrieve a tracked shipment and its ordered append-only event timeline."""
     tracker = ShipmentTracker(session)
@@ -93,6 +99,8 @@ def get_shipment_detail(
         raise HTTPException(status_code=404, detail=f"Tracked shipment '{awb}' not found.")
     events = tracker.get_timeline(shipment.id)
     base = ShipmentSummaryOut.model_validate(shipment).model_dump()
+    if user.is_reviewer and base.get("payment_link"):
+        base["payment_link"] = "[HIDDEN_IN_REVIEWER_DEMO]"
     return ShipmentDetailOut(
         **base,
         timeline=[ShipmentTimelineEventOut.model_validate(e) for e in events],
@@ -105,6 +113,7 @@ def get_shipment_conversations(
     request: Request,
     tenant_id: str | None = Query(default=None),
     session: Session = Depends(_get_db),  # noqa: B008
+    user: OpsUser = Depends(require_api_auth),  # noqa: B008
 ) -> ShipmentConversationsResponse:
     """Retrieve linked conversations and ordered message history for a shipment."""
     stmt = select(Conversation).where(Conversation.awb == awb.strip())
@@ -137,7 +146,11 @@ def get_shipment_conversations(
                         id=m.id,
                         direction=m.direction,
                         sender=m.sender,
-                        body=m.body_redacted,
+                        body=(
+                            re.sub(r"https?://\S+", "[LINK_HIDDEN_IN_DEMO]", m.body_redacted)
+                            if user.is_reviewer
+                            else m.body_redacted
+                        ),
                         language=m.language,
                         intent=m.intent,
                         created_at=m.created_at,
@@ -155,6 +168,7 @@ def sync_shipment_with_tms(
     request: Request,
     tenant_id: str | None = Query(default=None),
     session: Session = Depends(_get_db),  # noqa: B008
+    _: OpsUser = Depends(require_operator_api_auth),  # noqa: B008
 ) -> ShipmentDetailOut:
     """Reconcile a tracked shipment against authoritative TMS state."""
     tracker = ShipmentTracker(session)

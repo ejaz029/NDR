@@ -33,6 +33,9 @@
         <div class="operator-meta">
           Signed in as
           <strong>{{ user.username }}</strong>
+          {% if user.is_reviewer %}
+          <span class="badge badge-warn" style="margin-top: 6px; font-size: 10px;">REVIEWER DEMO — READ ONLY</span>
+          {% endif %}
         </div>
         <form method="post" action="/ops/logout">
           <input type="hidden" name="csrf_token" value="{{ user.csrf_token }}" />
@@ -49,6 +52,9 @@
           <div class="topbar-sub">{% block subheading %}Live NDR rescue tracking and operator controls{% endblock %}</div>
         </div>
         <div class="topbar-actions">
+          {% if user and user.is_reviewer %}
+          <span class="badge badge-warn">REVIEWER DEMO — READ ONLY</span>
+          {% endif %}
           {% block header_actions %}{% endblock %}
         </div>
       </header>

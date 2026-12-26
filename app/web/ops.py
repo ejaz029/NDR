@@ -7,6 +7,7 @@ Reuses existing services (``ShipmentTracker``, ``StateManager``, ``TakeoverServi
 from __future__ import annotations
 
 import math
+import re
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -18,6 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.security import (
+    ROLE_REVIEWER,
     SESSION_COOKIE_NAME,
     OpsUser,
     authenticate_request,
@@ -94,6 +96,18 @@ def _require_page_user(request: Request) -> OpsUser | RedirectResponse:
     user = authenticate_request(request)
     if user is None:
         return _redirect_login()
+    return user
+
+
+def _require_operator_page_user(request: Request) -> OpsUser | RedirectResponse:
+    user = _require_page_user(request)
+    if isinstance(user, RedirectResponse):
+        return user
+    if not user.is_operator:
+        raise HTTPException(
+            status_code=403,
+            detail="Read-only reviewer demo account cannot perform write operations.",
+        )
     return user
 
 
@@ -191,6 +205,20 @@ def _load_detail_context(
         if conversation is not None:
             messages = state.list_messages(conversation.id)
 
+    display_messages = [
+        {
+            "sender": m.sender,
+            "language": m.language,
+            "created_at": m.created_at,
+            "body_redacted": (
+                re.sub(r"https?://\S+", "[LINK_HIDDEN_IN_DEMO]", m.body_redacted)
+                if user.is_reviewer
+                else m.body_redacted
+            ),
+        }
+        for m in messages
+    ]
+
     timeline = tracker.get_timeline(shipment.id)
     return {
         "request": request,
@@ -198,7 +226,7 @@ def _load_detail_context(
         "active_nav": "shipments",
         "shipment": shipment,
         "conversation": conversation,
-        "messages": messages,
+        "messages": display_messages,
         "timeline": timeline,
         "flash": flash,
         "error": error,
@@ -226,8 +254,10 @@ def login_page(request: Request) -> Response:
         {
             "request": request,
             "error": ""
-            if auth.is_configured
+            if auth.is_configured or auth.is_demo_login_enabled
             else "Operator credentials are not configured in environment variables.",
+            "demo_enabled": auth.is_demo_login_enabled,
+            "demo_username": auth.reviewer_username if auth.is_demo_login_enabled else "",
         },
     )
 
@@ -239,19 +269,45 @@ def login_submit(
     password: str = Form(""),
 ) -> Response:
     auth = get_auth_manager(request)
-    if not auth.verify_credentials(username, password):
+    role = auth.authenticate_credentials(username, password)
+    if role is None:
         return templates.TemplateResponse(
             request,
             "ops/login.html",
-            {"request": request, "error": "Invalid operator username or password."},
+            {
+                "request": request,
+                "error": "Invalid username or password.",
+                "demo_enabled": auth.is_demo_login_enabled,
+                "demo_username": auth.reviewer_username if auth.is_demo_login_enabled else "",
+            },
             status_code=401,
         )
-    token, _ = auth.create_session_token(username.strip())
+    token, _ = auth.create_session_token(username.strip(), role=role)
     resp = RedirectResponse(url="/ops", status_code=303)
     resp.set_cookie(
         key=SESSION_COOKIE_NAME,
         value=token,
-        max_age=auth.ttl_seconds,
+        max_age=auth.session_ttl_for_role(role),
+        httponly=True,
+        samesite="lax",
+        secure=auth.cookie_secure,
+        path="/",
+    )
+    return resp
+
+
+@router.post("/ops/demo-login")
+def demo_login_submit(request: Request) -> RedirectResponse:
+    """Start a dedicated read-only reviewer session without exposing passwords."""
+    auth = get_auth_manager(request)
+    if not auth.is_demo_login_enabled:
+        raise HTTPException(status_code=403, detail="Reviewer demo access is disabled.")
+    token, _ = auth.create_session_token(auth.reviewer_username, role=ROLE_REVIEWER)
+    resp = RedirectResponse(url="/ops", status_code=303)
+    resp.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        max_age=auth.session_ttl_for_role(ROLE_REVIEWER),
         httponly=True,
         samesite="lax",
         secure=auth.cookie_secure,
@@ -408,7 +464,7 @@ def ops_flag_review(
     note: str = Form(""),
     session: Session = Depends(_get_db),  # noqa: B008
 ) -> RedirectResponse:
-    user = _require_page_user(request)
+    user = _require_operator_page_user(request)
     if isinstance(user, RedirectResponse):
         return user
     require_csrf(request, user, csrf_token)
@@ -435,7 +491,7 @@ def ops_takeover(
     csrf_token: str = Form(""),
     session: Session = Depends(_get_db),  # noqa: B008
 ) -> RedirectResponse:
-    user = _require_page_user(request)
+    user = _require_operator_page_user(request)
     if isinstance(user, RedirectResponse):
         return user
     require_csrf(request, user, csrf_token)
@@ -465,7 +521,7 @@ def ops_operator_reply(
     message: str = Form(""),
     session: Session = Depends(_get_db),  # noqa: B008
 ) -> RedirectResponse:
-    user = _require_page_user(request)
+    user = _require_operator_page_user(request)
     if isinstance(user, RedirectResponse):
         return user
     require_csrf(request, user, csrf_token)
@@ -503,7 +559,7 @@ def ops_release(
     csrf_token: str = Form(""),
     session: Session = Depends(_get_db),  # noqa: B008
 ) -> RedirectResponse:
-    user = _require_page_user(request)
+    user = _require_operator_page_user(request)
     if isinstance(user, RedirectResponse):
         return user
     require_csrf(request, user, csrf_token)
@@ -532,7 +588,7 @@ def ops_sync_shipment(
     csrf_token: str = Form(""),
     session: Session = Depends(_get_db),  # noqa: B008
 ) -> RedirectResponse:
-    user = _require_page_user(request)
+    user = _require_operator_page_user(request)
     if isinstance(user, RedirectResponse):
         return user
     require_csrf(request, user, csrf_token)

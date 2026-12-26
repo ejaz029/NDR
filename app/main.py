@@ -49,6 +49,10 @@ def create_app(
         ttl_seconds=cfg.ops_session_ttl_seconds,
         cookie_secure=cfg.ops_cookie_secure,
         app_env=cfg.app_env,
+        reviewer_username=cfg.ops_reviewer_username,
+        reviewer_password=cfg.ops_reviewer_password,
+        reviewer_ttl_seconds=cfg.ops_reviewer_session_ttl_seconds,
+        reviewer_demo_enabled=cfg.ops_reviewer_demo_enabled,
     )
 
     application = FastAPI(

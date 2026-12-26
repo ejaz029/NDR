@@ -41,5 +41,13 @@ services:
         sync: false
       - key: OPS_BASIC_AUTH_PASSWORD
         sync: false
+      - key: OPS_REVIEWER_USERNAME
+        sync: false
+      - key: OPS_REVIEWER_PASSWORD
+        sync: false
+      - key: OPS_REVIEWER_DEMO_ENABLED
+        value: "true"
+      - key: OPS_REVIEWER_SESSION_TTL_SECONDS
+        value: "7200"
       - key: CHANNEL_COST_PER_MSG_INR
         value: "0.15"

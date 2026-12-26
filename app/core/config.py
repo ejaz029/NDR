@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     ops_session_secret: str = ""
     ops_session_ttl_seconds: int = Field(default=28800, ge=60)
     ops_cookie_secure: bool = False
+    ops_reviewer_username: str = ""
+    ops_reviewer_password: str = ""
+    ops_reviewer_session_ttl_seconds: int = Field(default=7200, ge=60, le=86400)
+    ops_reviewer_demo_enabled: bool = True
     channel_cost_per_msg_inr: float = Field(default=0.15, ge=0.0)
 
     tms_base_url: str = "https://d2fx6o52qv8n2b.cloudfront.net"

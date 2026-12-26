@@ -6,10 +6,12 @@
 
 {% block header_actions %}
 <a href="/ops/shipments" class="btn btn-sm">&larr; Back to Shipments</a>
+{% if not user.is_reviewer %}
 <form method="post" action="/ops/shipments/{{ shipment.awb }}/sync" style="margin: 0;">
   <input type="hidden" name="csrf_token" value="{{ user.csrf_token }}" />
   <button type="submit" class="btn btn-sm">&#8635; Sync with TMS</button>
 </form>
+{% endif %}
 {% endblock %}
 
 {% block content %}
@@ -92,7 +94,13 @@
           {% if shipment.payment_link %}
           <div class="info-item" style="grid-column: span 2;">
             <label>Verified Prepaid Payment Link</label>
-            <div class="val mono">{{ shipment.payment_link }}</div>
+            <div class="val mono">
+              {% if user.is_reviewer %}
+                Issued (hidden in read-only demo)
+              {% else %}
+                {{ shipment.payment_link }}
+              {% endif %}
+            </div>
           </div>
           {% endif %}
           <div class="info-item">
@@ -116,14 +124,22 @@
       <section class="card">
         <div class="card-header">
           <h2 class="card-title">Human Takeover Controls</h2>
-          {% if conversation and conversation.owner_mode == 'human' %}
+          {% if user.is_reviewer %}
+            <span class="badge badge-warn">Read-Only Demo</span>
+          {% elif conversation and conversation.owner_mode == 'human' %}
             <span class="badge badge-warn">Owned by {{ conversation.assigned_operator or 'Operator' }}</span>
           {% else %}
             <span class="badge badge-neutral">Automated Agent Active</span>
           {% endif %}
         </div>
 
-        {% if conversation and conversation.owner_mode == 'human' %}
+        {% if user.is_reviewer %}
+          <div class="takeover-banner">
+            <strong>REVIEWER DEMO — READ ONLY.</strong>
+            Takeover, operator replies, review flags, and TMS sync are disabled for reviewer accounts
+            and enforced with HTTP 403 on the backend.
+          </div>
+        {% elif conversation and conversation.owner_mode == 'human' %}
           <div class="takeover-banner active">
             <strong>Human takeover is active.</strong> The automated conversation agent will NOT send replies until released.
           </div>

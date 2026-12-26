@@ -1,7 +1,11 @@
-"""Authentication, signed session cookies, and CSRF protection for M5 Ops Console.
+"""Authentication, role-based access, signed sessions, and CSRF protection.
+
+Roles:
+- ``operator``: full Operations Console and ``/api/shipments/*`` permissions.
+- ``reviewer``: strictly read-only demo access (all mutations return HTTP 403).
 
 Supports:
-- Signed ``HttpOnly; SameSite=Lax`` session cookies for browser operators.
+- Signed ``HttpOnly; SameSite=Lax`` session cookies for browser users.
 - HTTP Basic Auth for API callers (``/api/shipments/*``).
 - Per-session CSRF tokens verified with ``hmac.compare_digest`` on all Ops POSTs.
 - Fail-closed behavior: protected routes reject unauthenticated access with 401/303.
@@ -23,19 +27,31 @@ from fastapi import HTTPException, Request
 logger = logging.getLogger(__name__)
 
 SESSION_COOKIE_NAME = "ndr_ops_session"
+ROLE_OPERATOR = "operator"
+ROLE_REVIEWER = "reviewer"
+VALID_ROLES = frozenset({ROLE_OPERATOR, ROLE_REVIEWER})
 
 
 @dataclass(slots=True)
 class OpsUser:
-    """Authenticated operator identity."""
+    """Authenticated operator or read-only reviewer identity."""
 
     username: str
+    role: str = ROLE_OPERATOR
     csrf_token: str = ""
     auth_method: str = "session"
 
+    @property
+    def is_operator(self) -> bool:
+        return self.role == ROLE_OPERATOR
+
+    @property
+    def is_reviewer(self) -> bool:
+        return self.role == ROLE_REVIEWER
+
 
 class OpsAuthManager:
-    """Manages operator credentials, HMAC-signed sessions, and CSRF validation."""
+    """Manages operator/reviewer credentials, HMAC-signed sessions, and CSRF."""
 
     def __init__(
         self,
@@ -46,6 +62,10 @@ class OpsAuthManager:
         ttl_seconds: int = 28800,
         cookie_secure: bool = False,
         app_env: str = "development",
+        reviewer_username: str = "",
+        reviewer_password: str = "",
+        reviewer_ttl_seconds: int = 7200,
+        reviewer_demo_enabled: bool = True,
     ) -> None:
         self.username = username.strip()
         self.password = password
@@ -53,15 +73,31 @@ class OpsAuthManager:
         self.cookie_secure = cookie_secure
         self.app_env = app_env.lower()
 
+        self.reviewer_username = reviewer_username.strip()
+        self.reviewer_password = reviewer_password
+        self.reviewer_ttl_seconds = reviewer_ttl_seconds
+        self.reviewer_demo_enabled = reviewer_demo_enabled
+
+        # Safety guard: reviewer username must never collide with operator username.
+        if (
+            self.username
+            and self.reviewer_username
+            and hmac.compare_digest(self.username, self.reviewer_username)
+        ):
+            logger.warning(
+                "OPS_REVIEWER_USERNAME matches OPS_BASIC_AUTH_USERNAME; "
+                "reviewer access disabled to prevent privilege overlap."
+            )
+            self.reviewer_username = ""
+            self.reviewer_password = ""
+
         cleaned_secret = session_secret.strip()
         if cleaned_secret:
             self._secret = cleaned_secret.encode("utf-8")
         elif self.app_env == "production":
             raise RuntimeError("OPS_SESSION_SECRET is required in production.")
         else:
-            logger.warning(
-                "OPS_SESSION_SECRET is not set; using an ephemeral dev signing key."
-            )
+            logger.warning("OPS_SESSION_SECRET is not set; using an ephemeral dev signing key.")
             self._secret = secrets.token_bytes(32)
 
         if self.app_env == "production" and (not self.username or not self.password):
@@ -74,32 +110,65 @@ class OpsAuthManager:
         """Return True when operator credentials are configured."""
         return bool(self.username and self.password)
 
+    @property
+    def is_reviewer_configured(self) -> bool:
+        """Return True when dedicated read-only reviewer credentials are configured."""
+        return bool(self.reviewer_username and self.reviewer_password)
+
+    @property
+    def is_demo_login_enabled(self) -> bool:
+        """Return True when the one-click read-only demo login button is enabled."""
+        return self.is_reviewer_configured and self.reviewer_demo_enabled
+
+    def authenticate_credentials(self, username: str, password: str) -> str | None:
+        """Verify credentials in constant time and return role or ``None``."""
+        cleaned = username.strip()
+        if self.is_configured:
+            user_ok = hmac.compare_digest(cleaned, self.username)
+            pass_ok = hmac.compare_digest(password, self.password)
+            if user_ok and pass_ok:
+                return ROLE_OPERATOR
+        if self.is_reviewer_configured:
+            user_ok = hmac.compare_digest(cleaned, self.reviewer_username)
+            pass_ok = hmac.compare_digest(password, self.reviewer_password)
+            if user_ok and pass_ok:
+                return ROLE_REVIEWER
+        return None
+
     def verify_credentials(self, username: str, password: str) -> bool:
-        """Constant-time credential verification."""
-        if not self.is_configured:
-            return False
-        user_ok = hmac.compare_digest(username.strip(), self.username)
-        pass_ok = hmac.compare_digest(password, self.password)
-        return user_ok and pass_ok
+        """Return True if credentials match an operator or reviewer account."""
+        return self.authenticate_credentials(username, password) is not None
+
+    def session_ttl_for_role(self, role: str) -> int:
+        """Return cookie TTL in seconds for the given role."""
+        return self.reviewer_ttl_seconds if role == ROLE_REVIEWER else self.ttl_seconds
 
     def _sign(self, payload_b64: str) -> str:
         sig = hmac.new(self._secret, payload_b64.encode("ascii"), hashlib.sha256).digest()
         return base64.urlsafe_b64encode(sig).decode("ascii").rstrip("=")
 
-    def create_session_token(self, username: str) -> tuple[str, str]:
-        """Return ``(signed_cookie_token, csrf_token)`` for an authenticated operator."""
+    def create_session_token(
+        self,
+        username: str,
+        *,
+        role: str = ROLE_OPERATOR,
+    ) -> tuple[str, str]:
+        """Return ``(signed_cookie_token, csrf_token)`` for an authenticated user."""
+        if role not in VALID_ROLES:
+            raise ValueError(f"Unsupported session role: {role}")
         csrf = secrets.token_urlsafe(24)
         payload = {
             "u": username,
+            "r": role,
             "csrf": csrf,
-            "exp": int(time.time()) + self.ttl_seconds,
+            "exp": int(time.time()) + self.session_ttl_for_role(role),
         }
         raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
         payload_b64 = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
         return f"{payload_b64}.{self._sign(payload_b64)}", csrf
 
     def parse_session_token(self, token: str | None) -> OpsUser | None:
-        """Verify signature & expiry and return ``OpsUser`` or ``None``."""
+        """Verify signature, role, and expiry and return ``OpsUser`` or ``None``."""
         if not token or "." not in token:
             return None
         parts = token.split(".", 1)
@@ -119,10 +188,11 @@ class OpsAuthManager:
         if int(data.get("exp", 0)) < int(time.time()):
             return None
         username = str(data.get("u", "")).strip()
+        role = str(data.get("r", "")).strip()
         csrf = str(data.get("csrf", ""))
-        if not username or not csrf:
+        if not username or role not in VALID_ROLES or not csrf:
             return None
-        return OpsUser(username=username, csrf_token=csrf, auth_method="session")
+        return OpsUser(username=username, role=role, csrf_token=csrf, auth_method="session")
 
     def parse_basic_auth(self, header_value: str | None) -> OpsUser | None:
         """Parse and verify an HTTP Basic Authorization header."""
@@ -136,9 +206,10 @@ class OpsAuthManager:
         if ":" not in decoded:
             return None
         username, password = decoded.split(":", 1)
-        if not self.verify_credentials(username, password):
+        role = self.authenticate_credentials(username, password)
+        if role is None:
             return None
-        return OpsUser(username=username.strip(), csrf_token="", auth_method="basic")
+        return OpsUser(username=username.strip(), role=role, csrf_token="", auth_method="basic")
 
     def verify_csrf(self, user: OpsUser, submitted_token: str | None) -> bool:
         """Verify per-session CSRF token (exempt only for stateless Basic auth)."""
@@ -165,13 +236,24 @@ def authenticate_request(request: Request) -> OpsUser | None:
 
 
 def require_api_auth(request: Request) -> OpsUser:
-    """FastAPI dependency protecting JSON API routes (returns HTTP 401)."""
+    """FastAPI dependency allowing authenticated operators or read-only reviewers."""
     user = authenticate_request(request)
     if user is None:
         raise HTTPException(
             status_code=401,
             detail="Authentication required.",
-            headers={"WWW-Authenticate": "Basic realm=\"Dellivery Ops\""},
+            headers={"WWW-Authenticate": 'Basic realm="Dellivery Ops"'},
+        )
+    return user
+
+
+def require_operator_api_auth(request: Request) -> OpsUser:
+    """FastAPI dependency restricting mutating API endpoints to operators only."""
+    user = require_api_auth(request)
+    if not user.is_operator:
+        raise HTTPException(
+            status_code=403,
+            detail="Read-only reviewer demo account cannot perform write operations.",
         )
     return user
 

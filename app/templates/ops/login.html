@@ -35,6 +35,25 @@
         </div>
         <button type="submit" class="btn btn-primary" style="width: 100%; margin-top: 6px;">Sign In</button>
       </form>
+
+      {% if demo_enabled %}
+      <div style="margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--border);">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px;">
+          <strong style="font-size: 13px;">Demo Access</strong>
+          <span class="badge badge-warn">REVIEWER DEMO — READ ONLY</span>
+        </div>
+        <p style="margin: 0 0 12px; font-size: 12.5px; color: var(--text-muted);">
+          Evaluating this submission? Enter as <span class="mono"><strong>{{ demo_username }}</strong></span>
+          with read-only access to live KPIs, shipments, timelines, and PII-masked conversations.
+          No operator credentials required; all write and takeover actions are blocked.
+        </p>
+        <form method="post" action="/ops/demo-login">
+          <button type="submit" class="btn btn-warn" style="width: 100%;">
+            Enter Reviewer Demo (Read-Only)
+          </button>
+        </form>
+      </div>
+      {% endif %}
     </div>
   </div>
 </body>
